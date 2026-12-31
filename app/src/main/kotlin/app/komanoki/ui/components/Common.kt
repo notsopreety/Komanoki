@@ -1,19 +1,14 @@
 package app.komanoki.ui.components
 
-import androidx.compose.ui.unit.Density
-import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.ListItemColors
-import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.layout.heightIn
-import app.komanoki.data.Suggestion
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -25,10 +20,13 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -36,6 +34,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItemColors
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -45,27 +45,33 @@ import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import androidx.compose.animation.AnimatedVisibilityScope
-import androidx.compose.animation.SharedTransitionScope
 import app.komanoki.R
 import app.komanoki.data.Manga
+import app.komanoki.data.Suggestion
 import app.komanoki.image.Cover
+import app.komanoki.source.SourceInfo
 import coil3.compose.AsyncImage
 import eu.kanade.tachiyomi.source.builtin.BuiltinSourceManager
+import eu.kanade.tachiyomi.source.model.rating
 
 @Composable
 fun Symbol(@DrawableRes id: Int, label: String? = null, modifier: Modifier = Modifier) =
@@ -115,11 +121,13 @@ fun MangaTile(
     sharedKey: String? = null,
     badge: String? = null,
     onLongClick: (() -> Unit)? = null,
+    note: String? = null,
+    selected: Boolean = false,
 ) {
     val interactions = remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()
     val spec = MaterialTheme.motionScheme
-    val corner by animateDpAsState(if (pressed) 36.dp else 20.dp, spec.fastSpatialSpec(), label = "corner")
+    val corner by animateDpAsState(if (pressed || selected) 36.dp else 20.dp, spec.fastSpatialSpec(), label = "corner")
     val scale by animateFloatAsState(if (pressed) 0.96f else 1f, spec.fastSpatialSpec(), label = "scale")
     Column(
         modifier
@@ -139,6 +147,10 @@ fun MangaTile(
                 },
         ) {
             CoverImage(manga, Modifier.fillMaxSize())
+            if (selected) SelectedMark()
+            manga.rating?.takeIf { it > 0 && badge == null }?.let {
+                Box(Modifier.align(Alignment.BottomStart).padding(8.dp)) { Pill(String.format(LocalConfiguration.current.locales[0], "%.1f", it), R.drawable.ic_star, MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f)) }
+            }
             if (badge != null) {
                 Surface(
                     color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -159,9 +171,21 @@ fun MangaTile(
             maxLines = 2,
             minLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 4.dp),
+            modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = if (note == null) 4.dp else 0.dp),
         )
+        if (note != null) {
+            Text(
+                note, Modifier.padding(4.dp, 0.dp, 4.dp, 4.dp), style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
+}
+
+@Composable
+fun SourceIcon(info: SourceInfo, modifier: Modifier = Modifier) {
+    if (info.icon != null) AsyncImage(info.icon, null, modifier.clip(MaterialTheme.shapes.medium), contentScale = ContentScale.Crop)
+    else SourceIcon(info.id, info.name, modifier)
 }
 
 @Composable

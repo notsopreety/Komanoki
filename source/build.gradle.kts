@@ -31,6 +31,7 @@ dependencies {
     implementation(libs.okhttp.brotli)
     implementation(libs.jsoup)
     api(libs.serialization.json)
+    api(libs.quickjs)
     api(libs.coroutines.core)
     api(libs.okhttp)
     api(libs.rxjava)

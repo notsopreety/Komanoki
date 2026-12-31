@@ -24,11 +24,17 @@ import androidx.work.WorkerParameters
 import app.komanoki.App
 import app.komanoki.MainActivity
 import app.komanoki.R
+import app.komanoki.data.AppSettings
 import app.komanoki.data.DownloadState
 import app.komanoki.data.friendly
+import app.komanoki.source.Status
+import app.komanoki.widget.ReadingWidget
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.update
+import kotlinx.serialization.json.add
+import uy.kohesive.injekt.api.get
 
 private const val DOWNLOADS = "downloads"
 private const val CHAPTERS = "chapters"
@@ -100,8 +106,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         )
         return NotificationCompat.Builder(context, DOWNLOADS)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(title)
-            .setContentText(if (total > 0) "$chapter · $done of $total" else chapter)
+            .setContentTitle(if (c.settings.state.value.quietNotifications) "Downloading" else title)
+            .setContentText(if (c.settings.state.value.quietNotifications) "$done of $total" else if (total > 0) "$chapter · $done of $total" else chapter)
             .setProgress(total, done, total == 0)
             .setOngoing(true).setOnlyAlertOnce(true).setSilent(true)
             .setContentIntent(context.open(MainActivity.DOWNLOADS))
@@ -120,46 +126,57 @@ class PauseReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) = (context.applicationContext as App).container.downloads.pause()
 }
 
-/** Looks for new chapters of library titles a few times a day. */
+/** Looks for new chapters of library titles, as often as the user asked for. */
 class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val context = applicationContext
         val c = (context as App).container
+        val s = c.settings.state.value
+        val wanted = c.db.manga().libraryOnce().filterNot { (s.skipFinished && it.state == Status.Completed) || (s.skipUnstarted && it.lastReadAt == 0L) }.mapTo(HashSet()) { it.id }
         c.library.refreshLibrary(
+            wanted,
             onFresh = { manga, count ->
+                if (s.downloadNew) c.downloads.add(c.db.chapters().list(manga.id).filter { !it.read && it.foundAt > 0 && (manga.branch == null || it.branch == manga.branch) }.take(count))
                 if (context.mayNotify()) {
                     @Suppress("MissingPermission")
                     context.notifier().notify(
                         manga.id.hashCode(),
-                        NotificationCompat.Builder(context, CHAPTERS)
-                            .setSmallIcon(R.drawable.ic_notification)
-                            .setContentTitle(manga.title)
-                            .setContentText(if (count == 1) "1 new chapter" else "$count new chapters")
-                            .setAutoCancel(true)
-                            .setContentIntent(context.open(MainActivity.TITLE, manga.id))
-                            .build(),
+                        NotificationCompat.Builder(context, CHAPTERS).setSmallIcon(R.drawable.ic_notification)
+                            .setContentTitle(if (s.quietNotifications) "New chapters" else manga.title)
+                            .setContentText(if (s.quietNotifications) null else if (count == 1) "1 new chapter" else "$count new chapters")
+                            .setAutoCancel(true).setGroup(CHAPTERS).setContentIntent(context.open(MainActivity.TITLE, manga.id)).build(),
                     )
                 }
             },
             onProgress = {},
         )
+        c.trackers.retry()
+        runCatching { c.updater.check() }
+        ReadingWidget.refresh(context)
         return Result.success()
     }
 
     companion object {
+        fun schedule(context: Context, s: AppSettings) {
+            val work = WorkManager.getInstance(context)
+            if (!s.checkUpdates) { work.cancelUniqueWork(CHAPTERS); return }
+            work.enqueueUniquePeriodicWork(
+                CHAPTERS, ExistingPeriodicWorkPolicy.UPDATE,
+                PeriodicWorkRequestBuilder<UpdateWorker>(s.checkEveryHours.toLong(), TimeUnit.HOURS).setInitialDelay(1, TimeUnit.HOURS)
+                    .setConstraints(Constraints(requiredNetworkType = if (s.checkOnWifi) NetworkType.UNMETERED else NetworkType.CONNECTED, requiresBatteryNotLow = true)).build(),
+            )
+        }
+    }
+}
+
+/** Meets the user's other devices in the sync folder. */
+class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result = if (runCatching { (applicationContext as App).container.sync.run() }.isSuccess) Result.success() else Result.retry()
+
+    companion object {
         fun schedule(context: Context, on: Boolean) {
             val work = WorkManager.getInstance(context)
-            if (!on) {
-                work.cancelUniqueWork(CHAPTERS)
-                return
-            }
-            work.enqueueUniquePeriodicWork(
-                CHAPTERS, ExistingPeriodicWorkPolicy.KEEP,
-                PeriodicWorkRequestBuilder<UpdateWorker>(8, TimeUnit.HOURS)
-                    .setInitialDelay(1, TimeUnit.HOURS)
-                    .setConstraints(Constraints(requiredNetworkType = NetworkType.CONNECTED, requiresBatteryNotLow = true))
-                    .build(),
-            )
+            if (on) work.enqueueUniquePeriodicWork("sync", ExistingPeriodicWorkPolicy.UPDATE, PeriodicWorkRequestBuilder<SyncWorker>(6, TimeUnit.HOURS).build()) else work.cancelUniqueWork("sync")
         }
     }
 }

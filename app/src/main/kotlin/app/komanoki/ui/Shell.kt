@@ -1,36 +1,62 @@
 package app.komanoki.ui
 
+import android.app.Activity
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.WideNavigationRail
+import androidx.compose.material3.WideNavigationRailItem
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.material3.adaptive.layout.calculatePaneScaffoldDirective
 import androidx.compose.material3.adaptive.navigation3.ListDetailSceneStrategy
 import androidx.compose.material3.adaptive.navigation3.rememberListDetailSceneStrategy
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteItem
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
-import androidx.compose.material3.adaptive.navigationsuite.rememberNavigationSuiteScaffoldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavBackStack
@@ -42,10 +68,20 @@ import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import androidx.navigation3.ui.NavDisplay
+import app.komanoki.LocalContainer
 import app.komanoki.R
+import app.komanoki.data.Chapter
 import app.komanoki.data.Library
 import app.komanoki.data.Manga
-import app.komanoki.data.Settings
+import app.komanoki.ui.activity.ActivityScreen
+import app.komanoki.ui.browse.BrowseScreen
+import app.komanoki.ui.browse.ExtensionScreen
+import app.komanoki.ui.browse.Pick
+import app.komanoki.ui.browse.SourceScreen
+import app.komanoki.ui.browse.SourceSettingsScreen
+import app.komanoki.ui.browse.StoresScreen
+import app.komanoki.ui.browse.WebScreen
+import app.komanoki.ui.components.LocalDock
 import app.komanoki.ui.components.LocalEntryScope
 import app.komanoki.ui.components.LocalSharedScope
 import app.komanoki.ui.components.Message
@@ -53,110 +89,149 @@ import app.komanoki.ui.components.Symbol
 import app.komanoki.ui.detail.DetailScreen
 import app.komanoki.ui.detail.details
 import app.komanoki.ui.detail.similar
-import app.komanoki.ui.discover.DiscoverScreen
 import app.komanoki.ui.discover.SearchScreen
 import app.komanoki.ui.downloads.DownloadsScreen
-import app.komanoki.ui.history.HistoryScreen
+import app.komanoki.ui.home.HomeScreen
+import app.komanoki.ui.library.CategoriesScreen
 import app.komanoki.ui.library.LibraryScreen
 import app.komanoki.ui.reader.ReaderScreen
 import app.komanoki.ui.settings.AboutScreen
+import app.komanoki.ui.settings.SettingsPage
 import app.komanoki.ui.settings.SettingsScreen
 import app.komanoki.ui.settings.StatsScreen
 import app.komanoki.ui.sources.SourcesScreen
+import app.komanoki.ui.you.UpdateScreen
+import app.komanoki.ui.you.YouScreen
 import app.komanoki.work.Downloads
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.add
+import uy.kohesive.injekt.api.get
 
+@Serializable data object HomeKey : NavKey
 @Serializable data object LibraryKey : NavKey
-@Serializable data object DiscoverKey : NavKey
-@Serializable data object HistoryKey : NavKey
-@Serializable data object SettingsKey : NavKey
+@Serializable data object ActivityKey : NavKey
+@Serializable data object BrowseKey : NavKey
+@Serializable data object YouKey : NavKey
 @Serializable data object SourcesKey : NavKey
 @Serializable data object DownloadsKey : NavKey
 @Serializable data object StatsKey : NavKey
 @Serializable data object AboutKey : NavKey
+@Serializable data object SettingsKey : NavKey
+@Serializable data object CategoriesKey : NavKey
+@Serializable data object UpdateKey : NavKey
+@Serializable data object StoresKey : NavKey
+@Serializable data object NewsKey : NavKey
+@Serializable data object TrackersKey : NavKey
+@Serializable data object DuplicatesKey : NavKey
+@Serializable data class SettingsPageKey(val page: String) : NavKey
+@Serializable data class SourceKey(val id: Long, val query: String = "") : NavKey
+@Serializable data class SourceSettingsKey(val id: Long) : NavKey
+@Serializable data class ExtensionKey(val pkg: String) : NavKey
+@Serializable data class MigrateKey(val ids: List<Long>) : NavKey
 @Serializable data class SearchKey(val query: String = "") : NavKey
+@Serializable data class WebKey(val url: String, val source: Long = 0) : NavKey
 
 /** [origin] says which tile the cover flies from, and keeps keys unique between tabs. */
 @Serializable data class DetailKey(val id: Long, val tab: String, val origin: String) : NavKey
 @Serializable data class ReaderKey(val chapterId: Long, val seed: Int?) : NavKey
+@Serializable data class NovelKey(val chapterId: Long, val seed: Int?) : NavKey
 
-/** Where a notification leads. */
+/** Where a notification or another app leads. */
 sealed interface Link {
     data object Downloads : Link
+    data object Updates : Link
     data class Title(val id: Long) : Link
+    data class Search(val text: String) : Link
+    data class AddStore(val url: String) : Link
+    data object Resume : Link
 }
 
 private enum class Tab(val key: NavKey, val label: String, @DrawableRes val icon: Int, @DrawableRes val active: Int) {
+    Home(HomeKey, "Home", R.drawable.ic_home, R.drawable.ic_home_fill),
     Library(LibraryKey, "Library", R.drawable.ic_collections_bookmark, R.drawable.ic_collections_bookmark_fill),
-    Discover(DiscoverKey, "Discover", R.drawable.ic_explore, R.drawable.ic_explore_fill),
-    History(HistoryKey, "History", R.drawable.ic_history, R.drawable.ic_history_fill),
-    Settings(SettingsKey, "Settings", R.drawable.ic_settings, R.drawable.ic_settings_fill),
+    Activity(ActivityKey, "Activity", R.drawable.ic_history, R.drawable.ic_history_fill),
+    Browse(BrowseKey, "Browse", R.drawable.ic_explore, R.drawable.ic_explore_fill),
+    You(YouKey, "You", R.drawable.ic_person, R.drawable.ic_person_fill),
 }
 
 fun coverKey(origin: String, id: Long) = "cover-$origin-$id"
 
+/** What screens may ask for, so none of them needs to know the back stack. */
+class Go(
+    val to: (NavKey) -> Unit,
+    val open: (Manga, String) -> Unit,
+    val read: (Chapter, Manga) -> Unit,
+    val back: () -> Unit,
+)
+
 @Composable
 fun Shell(link: MutableStateFlow<Link?>) {
-    var tab by rememberSaveable { mutableStateOf(Tab.Library) }
+    var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     val stacks = Tab.entries.associateWith { rememberNavBackStack(it.key) }
     val stack = stacks.getValue(tab)
     val activity = LocalActivity.current
-    val target by link.collectAsStateWithLifecycle()
-    LaunchedEffect(target) {
-        val to = target ?: return@LaunchedEffect
-        link.value = null
-        tab = Tab.Library
-        val library = stacks.getValue(Tab.Library)
-        while (library.size > 1) library.removeAt(library.lastIndex)
-        library.add(
-            when (to) {
-                Link.Downloads -> DownloadsKey
-                is Link.Title -> DetailKey(to.id, Tab.Library.name, "link")
-            },
-        )
-    }
+    val c = LocalContainer.current
+    val scope = rememberCoroutineScope()
 
     val adaptive = currentWindowAdaptiveInfoV2()
     val directive = calculatePaneScaffoldDirective(adaptive)
     val listDetail = rememberListDetailSceneStrategy<NavKey>(directive = directive)
     val twoPane = directive.maxHorizontalPartitions > 1
+    val compact = !adaptive.windowSizeClass.isWidthAtLeastBreakpoint(600)
 
-    val reading = stack.lastOrNull() is ReaderKey
-    val suite = rememberNavigationSuiteScaffoldState()
-    LaunchedEffect(reading) { if (reading) suite.hide() else suite.show() }
+    val reading = stack.lastOrNull().let { it is ReaderKey || it is NovelKey }
+    val gos = Tab.entries.associateWith { t -> remember(t) { navigator(t, stacks.getValue(t)) } }
+    val entries = Tab.entries.associateWith { t -> tabEntries(t, stacks.getValue(t), gos.getValue(t)) }
+    // Leaving any other tab goes back to Home first, then out of the app.
+    val visible = if (tab == Tab.Home) entries.getValue(tab) else entries.getValue(Tab.Home).take(1) + entries.getValue(tab)
 
-    val entries = Tab.entries.associateWith { t -> tabEntries(t, stacks.getValue(t)) }
-    // Leaving any other tab goes back to Library first, then out of the app.
-    val visible = if (tab == Tab.Library) entries.getValue(tab) else entries.getValue(Tab.Library).take(1) + entries.getValue(tab)
+    val last by remember { c.db.manga().reading(1).map { it.firstOrNull() } }.collectAsStateWithLifecycle(null)
+    fun resume() {
+        val item = last ?: return
+        scope.launch {
+            val chapter = c.library.resumeTarget(item.manga.id) ?: c.db.chapters().get(item.chapterId) ?: return@launch
+            gos.getValue(tab).read(chapter, item.manga)
+        }
+    }
 
-    NavigationSuiteScaffold(
-        state = suite,
-        navigationItems = {
-            Tab.entries.forEach { t ->
-                NavigationSuiteItem(
-                    selected = t == tab,
-                    onClick = {
-                        // Tapping the current tab returns to its root.
-                        if (t == tab) while (stack.size > 1) stack.removeAt(stack.lastIndex) else tab = t
-                    },
-                    icon = { Symbol(if (t == tab) t.active else t.icon) },
-                    label = { NavLabel(t.label) },
-                )
-            }
-        },
-    ) {
+    val target by link.collectAsStateWithLifecycle()
+    LaunchedEffect(target, last) {
+        val to = target ?: return@LaunchedEffect
+        // The last title loads a moment after a start; wait for it once.
+        if (to is Link.Resume && last == null) return@LaunchedEffect
+        link.value = null
+        val home = when (to) { is Link.AddStore -> Tab.Browse; Link.Updates -> Tab.Activity; else -> Tab.Library }
+        tab = home
+        val back = stacks.getValue(home)
+        while (back.size > 1) back.removeAt(back.lastIndex)
+        when (to) {
+            Link.Downloads -> back.add(DownloadsKey)
+            Link.Updates -> {}
+            is Link.Title -> back.add(DetailKey(to.id, home.name, "link"))
+            is Link.Search -> back.add(SearchKey(to.text))
+            is Link.AddStore -> { c.pendingStore.value = to.url; back.add(StoresKey) }
+            Link.Resume -> resume()
+        }
+    }
+
+    fun choose(t: Tab) {
+        // Tapping the current tab returns to its root.
+        if (t == tab) while (stack.size > 1) stack.removeAt(stack.lastIndex) else tab = t
+    }
+
+    val pages: @Composable () -> Unit = {
         SharedTransitionLayout {
             CompositionLocalProvider(LocalSharedScope provides if (twoPane) null else this) {
                 val motion = MaterialTheme.motionScheme
                 val forward = ContentTransform(
-                    fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), 0.94f),
-                    fadeOut(motion.fastEffectsSpec()),
+                    fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), 0.94f), fadeOut(motion.fastEffectsSpec()),
                 )
                 val back = ContentTransform(
-                    fadeIn(motion.defaultEffectsSpec()),
-                    fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.defaultSpatialSpec(), 0.94f),
+                    fadeIn(motion.defaultEffectsSpec()), fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.defaultSpatialSpec(), 0.94f),
                 )
                 NavDisplay(
                     entries = visible,
@@ -167,7 +242,7 @@ fun Shell(link: MutableStateFlow<Link?>) {
                     onBack = {
                         when {
                             stack.size > 1 -> stack.removeAt(stack.lastIndex)
-                            tab != Tab.Library -> tab = Tab.Library
+                            tab != Tab.Home -> tab = Tab.Home
                             else -> activity?.finish()
                         }
                     },
@@ -175,64 +250,137 @@ fun Shell(link: MutableStateFlow<Link?>) {
             }
         }
     }
+
+    if (compact) {
+        val dock = stack.size == 1
+        Box(Modifier.fillMaxSize()) {
+            CompositionLocalProvider(LocalDock provides if (dock) 80.dp else 0.dp) { pages() }
+            val motion = MaterialTheme.motionScheme
+            AnimatedVisibility(
+                dock, Modifier.align(Alignment.BottomCenter),
+                enter = slideInVertically(motion.defaultSpatialSpec()) { it } + fadeIn(motion.defaultEffectsSpec()),
+                exit = slideOutVertically(motion.defaultSpatialSpec()) { it } + fadeOut(motion.fastEffectsSpec()),
+            ) { Dock(tab, last != null, ::choose, ::resume) }
+        }
+    } else {
+        Row(Modifier.fillMaxSize()) {
+            AnimatedVisibility(!reading) {
+                WideNavigationRail(
+                    header = {
+                        if (last != null) {
+                            FloatingActionButton(::resume, Modifier.padding(start = 20.dp)) { Symbol(R.drawable.ic_auto_stories, "Continue reading") }
+                        }
+                    },
+                ) {
+                    Tab.entries.forEach { t ->
+                        WideNavigationRailItem(
+                            t == tab, { choose(t) }, railExpanded = false, icon = { Symbol(if (t == tab) t.active else t.icon) }, label = { Text(t.label) },
+                        )
+                    }
+                }
+            }
+            Box(Modifier.weight(1f)) { pages() }
+        }
+    }
+}
+
+/** Five places and the way back into the story, floating over the page. */
+@Composable
+private fun Dock(tab: Tab, canResume: Boolean, choose: (Tab) -> Unit, resume: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val density = LocalDensity.current
+    val surface = scheme.surface
+    // Five places share the width, so labels stop growing before they push one out.
+    CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.15f))) {
+        Box(
+            Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to surface.copy(alpha = 0f), 0.7f to surface.copy(alpha = 0.9f)))
+                .navigationBarsPadding().padding(12.dp, 12.dp, 12.dp, 8.dp),
+            Alignment.Center,
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Surface(shape = CircleShape, color = scheme.surfaceContainerHighest, shadowElevation = 6.dp) {
+                    Row(Modifier.height(64.dp).padding(horizontal = 8.dp), Arrangement.spacedBy(2.dp), Alignment.CenterVertically) {
+                        Tab.entries.forEach { t -> DockItem(t, t == tab) { choose(t) } }
+                    }
+                }
+                if (canResume) {
+                    FloatingActionButton(resume, containerColor = scheme.tertiaryContainer, contentColor = scheme.onTertiaryContainer) {
+                        Symbol(R.drawable.ic_auto_stories, "Continue reading")
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
-private fun tabEntries(tab: Tab, stack: NavBackStack<NavKey>): List<NavEntry<NavKey>> {
-    fun open(manga: Manga, origin: String) {
-        // On two panes a new selection replaces the open one instead of stacking.
-        if (stack.lastOrNull() is DetailKey) stack.removeAt(stack.lastIndex)
-        stack.add(DetailKey(manga.id, tab.name, origin))
+private fun DockItem(tab: Tab, on: Boolean, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val back by animateColorAsState(if (on) scheme.primary else scheme.primary.copy(alpha = 0f), motion.fastEffectsSpec(), label = "dock")
+    val ink by animateColorAsState(if (on) scheme.onPrimary else scheme.onSurfaceVariant, motion.fastEffectsSpec(), label = "ink")
+    Surface(
+        selected = on, onClick = onClick, shape = CircleShape, color = back, contentColor = ink,
+        modifier = Modifier.height(48.dp).semantics { role = Role.Tab },
+    ) {
+        Row(Modifier.padding(horizontal = 12.dp).widthIn(min = 24.dp), Arrangement.Center, Alignment.CenterVertically) {
+            Symbol(if (on) tab.active else tab.icon, if (on) null else tab.label)
+            AnimatedVisibility(
+                on, enter = expandHorizontally(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+                exit = shrinkHorizontally(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+            ) { Text(tab.label, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelLargeEmphasized, maxLines = 1, softWrap = false) }
+        }
     }
-    fun read(chapterId: Long, seed: Int?) {
-        if (stack.lastOrNull() !is ReaderKey) stack.add(ReaderKey(chapterId, seed))
-    }
-    fun back() {
-        if (stack.size > 1) stack.removeAt(stack.lastIndex)
-    }
+}
 
+private fun navigator(tab: Tab, stack: NavBackStack<NavKey>) = Go(
+    to = { if (stack.lastOrNull() != it) stack.add(it) },
+    open = { manga, origin ->
+        // On two panes a new selection replaces the open one instead of stacking. Similar titles stack.
+        if (stack.lastOrNull() is DetailKey && origin != "similar") stack.removeAt(stack.lastIndex)
+        stack.add(DetailKey(manga.id, tab.name, origin))
+    },
+    read = { chapter, manga ->
+        val key = if (manga.novel) NovelKey(chapter.id, manga.seed) else ReaderKey(chapter.id, manga.seed)
+        if (stack.lastOrNull().let { it !is ReaderKey && it !is NovelKey }) stack.add(key)
+    },
+    back = { if (stack.size > 1) stack.removeAt(stack.lastIndex) },
+)
+
+@Composable
+private fun tabEntries(tab: Tab, stack: NavBackStack<NavKey>, go: Go): List<NavEntry<NavKey>> {
     val list = ListDetailSceneStrategy.listPane(sceneKey = tab.name) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Message(R.drawable.ic_auto_stories, "Pick a title", "Its details and chapters show up here.")
         }
     }
     val detail = ListDetailSceneStrategy.detailPane(sceneKey = tab.name)
-
     return rememberDecoratedNavEntries(
         backStack = stack,
-        entryDecorators = listOf(
-            rememberSaveableStateHolderNavEntryDecorator(),
-            rememberViewModelStoreNavEntryDecorator(),
-        ),
+        entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator(), rememberViewModelStoreNavEntryDecorator()),
         entryProvider = entryProvider {
-            entry<LibraryKey>(metadata = list) {
-                Scoped { LibraryScreen(::open, ::read, downloads = { stack.add(DownloadsKey) }, search = { stack.add(SearchKey(it)) }) }
-            }
-            entry<DiscoverKey>(metadata = list) {
-                Scoped { DiscoverScreen(open = ::open, search = { stack.add(SearchKey()) }, sources = { stack.add(SourcesKey) }) }
-            }
-            entry<SearchKey>(metadata = list) { key ->
-                Scoped { SearchScreen(key.query, open = ::open, back = ::back) }
-            }
-            entry<HistoryKey>(metadata = list) {
-                Scoped { HistoryScreen(open = ::open, read = ::read) }
-            }
-            entry<SettingsKey> { SettingsScreen(go = { stack.add(it) }) }
-            entry<SourcesKey> { SourcesScreen(::back) }
-            entry<DownloadsKey>(metadata = list) { Scoped { DownloadsScreen(::open, ::back) } }
-            entry<StatsKey> { StatsScreen(::back) }
-            entry<AboutKey> { AboutScreen(::back) }
-            entry<DetailKey>(metadata = detail) { key ->
-                Scoped {
-                    DetailScreen(
-                        key.id, coverKey(key.origin, key.id), read = ::read, back = ::back,
-                        search = { stack.add(SearchKey(it)) },
-                        // Similar titles stack, so Back returns to the one that led here.
-                        openSimilar = { stack.add(DetailKey(it.id, tab.name, "similar")) },
-                    )
-                }
-            }
-            entry<ReaderKey> { key -> ReaderScreen(key.chapterId, key.seed, back = ::back) }
+            entry<HomeKey>(metadata = list) { Scoped { HomeScreen(go) } }
+            entry<LibraryKey>(metadata = list) { Scoped { LibraryScreen(go) } }
+            entry<ActivityKey>(metadata = list) { Scoped { ActivityScreen(go) } }
+            entry<BrowseKey>(metadata = list) { Scoped { BrowseScreen(go) } }
+            entry<YouKey>(metadata = list) { Scoped { YouScreen(go) } }
+            entry<SourceKey>(metadata = list) { key -> Scoped { SourceScreen(key.id, key.query, go) } }
+            entry<SearchKey>(metadata = list) { key -> Scoped { SearchScreen(key.query, go) } }
+            entry<DownloadsKey>(metadata = list) { Scoped { DownloadsScreen(go) } }
+            entry<SourcesKey> { SourcesScreen(go) }
+            entry<StatsKey> { StatsScreen(go.back) }
+            entry<AboutKey> { AboutScreen(go) }
+            entry<SettingsKey> { SettingsScreen(go) }
+            entry<SettingsPageKey> { key -> SettingsPage(key.page, go) }
+            entry<CategoriesKey> { CategoriesScreen(go.back) }
+            entry<UpdateKey> { UpdateScreen(go.back) }
+            entry<StoresKey> { StoresScreen(go.back) }
+            entry<ExtensionKey> { key -> ExtensionScreen(key.pkg, go) }
+            entry<SourceSettingsKey> { key -> SourceSettingsScreen(key.id, go.back) }
+            entry<WebKey> { key -> WebScreen(key.url, key.source, go.back) }
+            entry<DetailKey>(metadata = detail) { key -> Scoped { DetailScreen(key.id, coverKey(key.origin, key.id), go) } }
+            entry<ReaderKey> { key -> ReaderScreen(key.chapterId, key.seed, go.back) }
+            more(go)
         },
     )
 }
@@ -240,12 +388,3 @@ private fun tabEntries(tab: Tab, stack: NavBackStack<NavKey>): List<NavEntry<Nav
 @Composable
 private fun Scoped(content: @Composable () -> Unit) =
     CompositionLocalProvider(LocalEntryScope provides LocalNavAnimatedContentScope.current, content = content)
-
-/** Four labels share the bar, so they stop growing before they would break mid-word. */
-@Composable
-private fun NavLabel(text: String) {
-    val density = LocalDensity.current
-    CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.2f))) {
-        Text(text, maxLines = 1, softWrap = false)
-    }
-}

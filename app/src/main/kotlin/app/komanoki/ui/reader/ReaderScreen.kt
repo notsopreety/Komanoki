@@ -3,6 +3,8 @@ package app.komanoki.ui.reader
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.provider.MediaStore
@@ -10,6 +12,9 @@ import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -86,6 +91,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -110,28 +116,37 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.komanoki.Container
 import app.komanoki.LocalContainer
 import app.komanoki.R
+import app.komanoki.data.AppSettings
+import app.komanoki.data.Manga
+import app.komanoki.data.PageBackground
 import app.komanoki.data.PageTint
+import app.komanoki.data.PageTurn
 import app.komanoki.data.ReaderMode
+import app.komanoki.data.TapZones
+import app.komanoki.data.Turn
 import app.komanoki.data.enumOr
 import app.komanoki.data.friendly
 import app.komanoki.image.PageImage
 import app.komanoki.ui.components.Choice
+import app.komanoki.ui.components.ChoiceStrip
 import app.komanoki.ui.components.Loading
 import app.komanoki.ui.components.Message
+import app.komanoki.ui.components.SwitchLine
 import app.komanoki.ui.components.Symbol
 import app.komanoki.ui.components.rowColors
 import app.komanoki.ui.theme.CoverTheme
 import app.komanoki.ui.theme.LocalSettings
-import eu.kanade.tachiyomi.source.model.Page
 import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.put
+import uy.kohesive.injekt.api.get
 
 /** How the chrome moves the content, whichever layout is active. */
 private class Mover(val step: (Int) -> Unit, val jump: (ReaderPage) -> Unit)
@@ -148,7 +163,7 @@ fun ReaderScreen(chapterId: Long, seed: Int?, back: () -> Unit) {
     var mover by remember { mutableStateOf<Mover?>(null) }
     val focus = remember { FocusRequester() }
 
-    Immersive(hideBars = !chrome, keepOn = settings.keepScreenOn || rolling)
+    Immersive(hideBars = !chrome, keepOn = settings.keepScreenOn || rolling, turn = settings.turn)
     LaunchedEffect(Unit) { focus.requestFocus() }
     // Get out of the way as soon as the pages arrive.
     LaunchedEffect(ui.loading) {
@@ -159,7 +174,13 @@ fun ReaderScreen(chapterId: Long, seed: Int?, back: () -> Unit) {
     }
 
     CoverTheme(seed) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainerLowest) {
+        val back0 = when (settings.background) {
+            PageBackground.Theme -> MaterialTheme.colorScheme.surfaceContainerLowest
+            PageBackground.Black -> Color.Black
+            PageBackground.Grey -> Color(0xFF26272B)
+            PageBackground.White -> Color.White
+        }
+        Surface(Modifier.fillMaxSize(), color = back0, contentColor = if (back0.luminance() > 0.5f) Color(0xFF1B1B1B) else Color(0xFFE8E8EC)) {
             BoxWithConstraints(
                 Modifier
                     .fillMaxSize()
@@ -176,6 +197,7 @@ fun ReaderScreen(chapterId: Long, seed: Int?, back: () -> Unit) {
                         }
                         // While the controls are up, volume keys change the volume and arrows move focus.
                         if (chrome) return@onPreviewKeyEvent false
+                        if (!settings.volumeKeys && (event.key == Key.VolumeDown || event.key == Key.VolumeUp)) return@onPreviewKeyEvent false
                         if (event.type == KeyEventType.KeyDown) mover?.step?.invoke(step)
                         true
                     },
@@ -200,6 +222,12 @@ fun ReaderScreen(chapterId: Long, seed: Int?, back: () -> Unit) {
                     }
                 }
                 if (settings.dim > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = settings.dim * 0.8f)))
+                if (!chrome && settings.pageNumber && !ui.loading) vm.part?.let { p ->
+                    Text(
+                        "${(vm.current?.index ?: 0) + 1} / ${p.pages.size}", Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).background(Color.Black.copy(alpha = 0.45f), CircleShape).padding(10.dp, 2.dp),
+                        color = Color.White, style = MaterialTheme.typography.labelSmall,
+                    )
+                }
                 Chrome(
                     chrome || ui.loading || ui.error != null, ui, vm, { mover }, { sheet = true }, back,
                     rolling = rolling, roll = { rolling = it; if (it) chrome = false },
@@ -260,14 +288,21 @@ private fun Content(
                 last = now
             }
         }
-        LongStrip(cells, list, vm::onPage, vm::retry, { toggleChrome() }, chapterBreak)
+        val s = LocalSettings.current
+        LongStrip(cells, list, s.sidePadding, s.stripGaps, vm::onPage, vm::retry, { at ->
+            // On a strip, taps only turn when the user picked zones that reach over the middle.
+            val by = if (rolling || s.tapZones == TapZones.Sides || s.tapZones == TapZones.Edges) 0 else zone(s, at, widthPx, list.layoutInfo.viewportSize.height, false)
+            if (by == 0) toggleChrome() else scope.launch { list.animateScrollBy(by * list.layoutInfo.viewportSize.height * 0.8f) }
+        }, chapterBreak)
     } else {
-        val leaves = remember(ui.parts, double) { leavesOf(ui.parts, double) }
+        val s = LocalSettings.current
+        val leaves by remember(ui.parts, double, s.splitWide) { derivedStateOf { leavesOf(ui.parts, double, s.splitWide) } }
         val latest by rememberUpdatedState(leaves)
         val pager = rememberPagerState(initialPage = leaves.indexOfFirst { start in it.pages }.coerceAtLeast(0)) { latest.size }
         val rtl = ui.mode == ReaderMode.RightToLeft
         val step: (Int) -> Unit = {
-            scope.launch { pager.animateScrollToPage((pager.currentPage + it).coerceIn(0, latest.lastIndex)) }
+            val to = (pager.currentPage + it).coerceIn(0, latest.lastIndex)
+            scope.launch { if (s.pageTurn == PageTurn.None) pager.scrollToPage(to) else pager.animateScrollToPage(to, animationSpec = if (s.pageTurn == PageTurn.Curl) tween(420) else spring(stiffness = Spring.StiffnessMediumLow)) }
         }
         DisposableEffect(pager) {
             setMover(
@@ -282,15 +317,10 @@ private fun Content(
             }
         }
         Paged(
-            leaves, pager, rtl, vm::onPage, vm::retry,
+            leaves, pager, rtl, ui.mode == ReaderMode.Vertical, s.pageTurn, vm::onPage, vm::retry,
             onTap = { at ->
-                val zone = at.x / widthPx
-                when {
-                    rolling -> toggleChrome()
-                    zone < 0.28f -> step(if (rtl) 1 else -1)
-                    zone > 0.72f -> step(if (rtl) -1 else 1)
-                    else -> toggleChrome()
-                }
+                val by = if (rolling) 0 else zone(s, at, widthPx, pager.layoutInfo.viewportSize.height, rtl)
+                if (by == 0) toggleChrome() else step(by)
             },
             chapterBreak = chapterBreak,
         )
@@ -429,7 +459,24 @@ private fun PageSlider(part: Part?, rtl: Boolean, vm: ReaderViewModel, mover: ()
     }
 }
 
+/** What a tap means: 1 goes on, -1 goes back, 0 shows the controls. */
+private fun zone(s: AppSettings, at: Offset, width: Int, height: Int, rtl: Boolean): Int {
+    val x = at.x / width.coerceAtLeast(1)
+    val y = at.y / height.coerceAtLeast(1)
+    // Sides follow the reading direction; zones that mean "on" by themselves do not.
+    val sides = if (rtl) -1 else 1
+    val by = when (s.tapZones) {
+        TapZones.Off -> 0
+        TapZones.Sides -> if (x < 0.28f) -sides else if (x > 0.72f) sides else 0
+        TapZones.LShape -> if (y < 0.28f || (x < 0.28f && y < 0.72f)) -1 else if (y > 0.72f || x > 0.72f) 1 else 0
+        TapZones.Kindle -> if (y < 0.15f) 0 else if (x < 0.3f) -1 else 1
+        TapZones.Edges -> if (x < 0.28f || x > 0.72f) 1 else if (y > 0.72f) -1 else 0
+    }
+    return if (s.invertTaps) -by else by
+}
+
 private fun modeIcon(mode: ReaderMode) = when (mode) {
+    ReaderMode.Vertical -> R.drawable.ic_swap_vert
     ReaderMode.LongStrip -> R.drawable.ic_view_day
     ReaderMode.LeftToRight -> R.drawable.ic_auto_stories
     ReaderMode.RightToLeft -> R.drawable.ic_menu_book
@@ -459,7 +506,17 @@ private fun ReaderSheet(ui: ReaderUi, vm: ReaderViewModel, c: Container, onClose
                     ) { Text(mode.label) }
                 }
             }
-            Heading("Page colors")
+            Heading("This device")
+            ChoiceStrip(Turn.entries, s.turn, { c.settings.update { copy(turn = it) } }, { it.label })
+            Column(Modifier.padding(top = 8.dp), Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                SwitchLine("Crop borders", s.cropBorders, 0, 2) { v -> c.settings.update { copy(cropBorders = v) }; vm.reopen() }
+                SwitchLine("Split wide pages", s.splitWide, 1, 2) { v -> c.settings.update { copy(splitWide = v) } }
+            }
+            Heading("Page turn")
+            Choice(PageTurn.entries, s.pageTurn, { c.settings.update { copy(pageTurn = it) } }, { it.label })
+            Heading("Background")
+            Choice(PageBackground.entries, s.background, { c.settings.update { copy(background = it) } }, { it.label })
+            Heading("Page colours")
             Choice(PageTint.entries, s.tint, { c.settings.update { copy(tint = it) } }, { it.label })
             Heading("Dim")
             Slider(s.dim, { c.settings.update { copy(dim = it) } }, Modifier.semantics { contentDescription = "Dim the page" })
@@ -476,6 +533,7 @@ private fun ReaderSheet(ui: ReaderUi, vm: ReaderViewModel, c: Container, onClose
                         Symbol(R.drawable.ic_share)
                         Text("Share", Modifier.padding(start = 8.dp))
                     }
+                    FilledTonalButton({ onClose(); c.scope.launch { ui.manga?.let { m -> useAsCover(context, c, m, page.image) } } }, shapes = ButtonDefaults.shapes()) { Text("As cover") }
                     if (Build.VERSION.SDK_INT >= 29) {
                         FilledTonalButton({ onClose(); c.scope.launch { savePicture(context, c, page.image) } }, shapes = ButtonDefaults.shapes()) {
                             Symbol(R.drawable.ic_save)
@@ -517,6 +575,13 @@ private suspend fun savePicture(context: Context, c: Container, image: PageImage
     withContext(Dispatchers.Main) { Toast.makeText(context, "Saved to Pictures/Komanoki", Toast.LENGTH_SHORT).show() }
 }
 
+private suspend fun useAsCover(context: Context, c: Container, manga: Manga, image: PageImage) = attempt(context) {
+    val file = context.filesDir.resolve("covers").apply { mkdirs() }.resolve("${manga.id}-${System.currentTimeMillis()}")
+    c.images.page(image).use { java.io.File(it.path).copyTo(file, true) }
+    c.db.manga().get(manga.id)?.let { row -> c.db.manga().update(row.copy(cover = file.toURI().toString(), seed = null, locked = (row.locked.orEmpty().split(',') + "cover").filter { it.isNotEmpty() }.distinct().joinToString(","))) }
+    withContext(Dispatchers.Main) { Toast.makeText(context, "This page is the cover now", Toast.LENGTH_SHORT).show() }
+}
+
 private suspend fun attempt(context: Context, block: suspend () -> Unit) = withContext(Dispatchers.IO) {
     try {
         block()
@@ -545,7 +610,18 @@ private fun Modifier.tinted(tint: PageTint): Modifier {
 }
 
 @Composable
-private fun Immersive(hideBars: Boolean, keepOn: Boolean) {
+fun Immersive(hideBars: Boolean, keepOn: Boolean, turn: Turn = Turn.Free) {
+    val activity = LocalActivity.current
+    DisposableEffect(turn) {
+        activity?.requestedOrientation = when (turn) {
+            Turn.Free -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            Turn.Portrait -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            Turn.Landscape -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            Turn.LockedPortrait -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            Turn.LockedLandscape -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        }
+        onDispose { if (activity?.isChangingConfigurations != true) activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+    }
     val window = LocalActivity.current?.window ?: return
     val controller = remember(window) { WindowCompat.getInsetsController(window, window.decorView) }
     LaunchedEffect(hideBars) {

@@ -1,0 +1,5 @@
+<!-- Sign-in keys and API keys stay on this device. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="trackers.xml" />
+    <exclude domain="sharedpref" path="translators.xml" />
+</full-backup-content>

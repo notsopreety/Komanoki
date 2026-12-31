@@ -1,0 +1,28 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- Centered rounded container with margin -->
+    <path
+        android:fillColor="#EA580C"
+        android:pathData="M24,8h48c8.84,0 16,7.16 16,16v48c0,8.84 -7.16,16 -16,16h-48c-8.84,0 -16,-7.16 -16,-16v-48c0,-8.84 7.16,-16 16,-16z" />
+    <path
+        android:fillColor="#F97316"
+        android:pathData="M24,8h48c8.84,0 16,7.16 16,16v20h-80v-20c0,-8.84 7.16,-16 16,-16z" />
+    <!-- Base Book Pages -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M48,74c-8,-3 -16,-5 -24,-5v-14c8,0 16,2 24,5c8,-3 16,-5 24,-5v14c-8,0 -16,2 -24,5z" />
+    <path
+        android:fillColor="#9A3412"
+        android:pathData="M46,59h4v15h-4z" />
+    <!-- Outer Blazing Flame -->
+    <path
+        android:fillColor="#FDE047"
+        android:pathData="M48,18c-4,7 -12,12 -12,20c0,8 6,13 12,15c6,-2 12,-7 12,-15c0,-8 -8,-13 -12,-20z" />
+    <!-- Inner Flame Core -->
+    <path
+        android:fillColor="#DC2626"
+        android:pathData="M48,30c-2,4 -6,7 -6,12c0,5 3,7 6,8c3,-1 6,-3 6,-8c0,-5 -4,-8 -6,-12z" />
+</vector>

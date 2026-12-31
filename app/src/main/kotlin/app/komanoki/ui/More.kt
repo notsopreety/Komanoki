@@ -1,0 +1,19 @@
+package app.komanoki.ui
+
+import androidx.compose.runtime.key
+import androidx.navigation3.runtime.EntryProviderScope
+import androidx.navigation3.runtime.NavKey
+import app.komanoki.ui.browse.DuplicatesScreen
+import app.komanoki.ui.browse.MigrateScreen
+import app.komanoki.ui.news.NewsScreen
+import app.komanoki.ui.novel.NovelScreen
+import app.komanoki.ui.track.TrackersScreen
+
+/** Pages that arrived after the first set. */
+fun EntryProviderScope<NavKey>.more(go: Go) {
+    entry<TrackersKey> { TrackersScreen(go) }
+    entry<NewsKey> { NewsScreen(go) }
+    entry<NovelKey> { key -> NovelScreen(key.chapterId, key.seed, go.back) }
+    entry<MigrateKey> { key -> MigrateScreen(key.ids, go) }
+    entry<DuplicatesKey> { DuplicatesScreen(go) }
+}

@@ -1,6 +1,8 @@
 package app.komanoki.data
 
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.key
 import app.komanoki.net.PageFiles
 import app.komanoki.source.Catalog
 import app.komanoki.source.Catalogs
@@ -9,18 +11,21 @@ import app.komanoki.source.PageRef
 import app.komanoki.source.Query
 import app.komanoki.source.Sort
 import app.komanoki.source.Status
+import app.komanoki.ui.detail.details
 import eu.kanade.tachiyomi.source.model.rating
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import uy.kohesive.injekt.api.get
 
 data class Listing(val items: List<Manga>, val hasNext: Boolean)
 
@@ -29,7 +34,7 @@ class Library(private val db: Db, private val catalogs: Catalogs, private val fi
     private val manga = db.manga()
     private val chapters = db.chapters()
 
-    fun source(id: Long): Catalog = catalogs.get(id)
+    suspend fun source(id: Long): Catalog = catalogs.get(id)
 
     suspend fun list(sourceId: Long, query: Query, page: Int, seen: Int): Listing = io {
         val catalog = source(sourceId)
@@ -61,14 +66,17 @@ class Library(private val db: Db, private val catalogs: Catalogs, private val fi
         val current = manga.get(id) ?: return@io 0
         val d = result.manga
         val branches = list.groupingBy { it.branch }.eachCount()
+        val locked = current.locked.orEmpty().split(',')
+        fun pick(field: String, new: String?, old: String?) = if (field in locked) old else new?.takeIf { it.isNotBlank() } ?: old
         manga.update(
             current.copy(
-                title = d.title.ifBlank { current.title },
-                cover = d.cover?.takeIf { it.isNotBlank() } ?: current.cover,
-                author = d.author?.takeIf { it.isNotBlank() } ?: current.author,
-                description = d.description?.takeIf { it.isNotBlank() } ?: current.description,
-                genre = d.genre?.takeIf { it.isNotBlank() } ?: current.genre,
-                status = if (d.state != app.komanoki.source.Status.Unknown) d.status else current.status,
+                title = pick("title", d.title, current.title).orEmpty(),
+                cover = pick("cover", d.cover, current.cover),
+                author = pick("author", d.author, current.author),
+                description = pick("description", d.description, current.description),
+                genre = pick("genre", d.genre, current.genre),
+                status = if (d.state != Status.Unknown && "status" !in locked) d.status else current.status,
+                nextAt = predict(list),
                 rating = d.rating ?: current.rating,
                 altTitles = d.altTitles ?: current.altTitles,
                 publicUrl = d.publicUrl ?: current.publicUrl,
@@ -82,9 +90,28 @@ class Library(private val db: Db, private val catalogs: Catalogs, private val fi
         fresh
     }
 
+    /** Guesses the next release from the middle gap between recent ones. 0 when there is no rhythm to go by. */
+    private fun predict(list: List<Chapter>): Long {
+        val dates = list.map { it.uploadedAt }.filter { it > 0 }.map { it / DAY }.distinct().sortedDescending().take(10)
+        if (dates.size < 4) return 0
+        val gap = dates.zipWithNext { a, b -> a - b }.sorted().let { it[it.size / 2] }.coerceIn(1, 60)
+        val today = System.currentTimeMillis() / DAY
+        // Quiet for three times its usual gap: probably finished or paused.
+        if (today - dates.first() > gap * 3 + 7) return 0
+        var next = dates.first() + gap
+        while (next < today) next += gap
+        return next * DAY
+    }
+
     /** Refreshes the whole library, a few titles at a time. Returns how many failed. */
-    suspend fun refreshLibrary(onFresh: suspend (Manga, Int) -> Unit = { _, _ -> }, onProgress: (Float) -> Unit): Int = coroutineScope {
-        val all = manga.libraryOnce()
+    suspend fun refreshLibrary(
+        only: Set<Long>? = null,
+        onFresh: suspend (Manga, Int) -> Unit = { _, _ -> },
+        onProgress: (Float) -> Unit,
+    ): Int = coroutineScope {
+        val skipped = db.categories().all().filter { it.skipUpdates }.mapTo(HashSet()) { it.id }
+        val all = manga.libraryOnce().filter { row -> only?.contains(row.id) ?: true }
+            .filter { row -> skipped.isEmpty() || db.categories().of(row.id).none { it in skipped } }
         val gate = Semaphore(4)
         val done = AtomicInteger()
         val failed = AtomicInteger()
@@ -134,7 +161,17 @@ class Library(private val db: Db, private val catalogs: Catalogs, private val fi
 
     suspend fun resumeTarget(mangaId: Long): Chapter? = resumeTarget(chapters.list(mangaId), manga.get(mangaId)?.branch)
 
+    /** A novel chapter as HTML; a saved one comes from the device. */
+    suspend fun text(row: Manga, chapter: Chapter): String = io {
+        if (chapter.downloaded) files.list(chapter).firstOrNull()?.let { return@io it.readText() }
+        source(row.source).text(row, chapter).ifBlank { error("The source returned an empty chapter") }
+    }
+
     private suspend fun <T> io(block: suspend () -> T): T = withContext(Dispatchers.IO) { block() }
+
+    private companion object {
+        const val DAY = 86_400_000L
+    }
 }
 
 /** Short, human explanation for a failed request. */

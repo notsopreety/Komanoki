@@ -1,28 +1,52 @@
 package app.komanoki.source
 
 import android.content.SharedPreferences
+import androidx.compose.runtime.getValue
 import androidx.core.content.edit
+import app.komanoki.data.Manga
+import app.komanoki.extension.Extensions
+import app.komanoki.extension.Plugins
 import eu.kanade.tachiyomi.source.builtin.BuiltinSourceManager
-import eu.kanade.tachiyomi.source.online.HttpSource
+import eu.kanade.tachiyomi.source.builtin.model.BuiltinEngineType
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koitharu.kotatsu.parsers.core.ParsersBundleImpl
 import org.koitharu.kotatsu.parsers.model.ContentType
-import java.util.concurrent.ConcurrentHashMap
 
-/** Every source the app knows, and which of them the user reads from. */
+/** Every source the app knows, from all origins, and which of them the user reads from. */
 class Catalogs(
     private val prefs: SharedPreferences,
     private val builtin: BuiltinSourceManager,
     private val context: ParserContext,
+    private val extensions: Extensions,
+    private val plugins: Plugins,
+    private val extra: List<Catalog>,
+    private val scope: CoroutineScope,
 ) {
     private val live = ConcurrentHashMap<Long, Catalog>()
     private val parserSources by lazy { ParsersBundleImpl.sources.associateBy { idOf(it.name) } }
 
-    val all: List<SourceInfo> by lazy {
+    private val fixed: List<SourceInfo> by lazy {
         val own = builtin.records().map {
-            SourceInfo(it.id, it.name, it.lang, "Manga", broken = !it.isDefaultEnabled)
+            val novel = it.engineType == BuiltinEngineType.NOVEL
+            SourceInfo(
+                it.id, it.name, it.lang, if (novel) "Novel" else "Manga", broken = !it.isDefaultEnabled, novel = novel,
+                origin = if (it.id in 80020000L..80029999L) Origin.Custom else Origin.Builtin,
+            )
         }
         val taken = own.filterNot { it.broken }.mapTo(HashSet()) { it.name.plain() }
         val parsers = parserSources.map { (id, s) ->
@@ -32,61 +56,121 @@ class Catalogs(
                 broken = s.isBroken,
             ) to s.contentType
         }.filter { (info, type) ->
-            // This is an image reader, and one entry per site is enough.
+            // Its novel parsers return pictures of text. The other families read novels properly.
             type != ContentType.NOVEL && type != ContentType.BOOK && info.name.plain() !in taken
         }.map { it.first }
         // A broken entry disappears when the other family has a working one for the same site.
         val working = parsers.filterNot { it.broken }.mapTo(HashSet()) { it.name.plain() }
-        (own.filterNot { it.broken && it.name.plain() in working } + parsers)
+        (extra.map { it.info } + own.filterNot { it.broken && it.name.plain() in working } + parsers)
             .map { if (it.lang == "en" && it.name in Tested) it.copy(tested = true) else it }
-            .sortedBy { it.name.lowercase() }
     }
 
-    private val byId by lazy { all.associateBy { it.id } }
+    private val _all by lazy { MutableStateFlow(fixed.sortedBy { it.name.lowercase() }) }
 
-    private val _enabled by lazy {
+    /** Grows and shrinks as extensions and plugins come and go. */
+    val all: StateFlow<List<SourceInfo>> by lazy {
+        scope.launch(Dispatchers.Default) {
+            combine(extensions.state, plugins.installed, revision) { state, scripts, _ -> state.installed to scripts }.collect { (apps, scripts) ->
+                val fromApps = apps.flatMap { app ->
+                    app.sources.map { s ->
+                        SourceInfo(
+                            s.id, s.name, s.lang, if (app.novel || s.isNovelSource) "Novel" else "Manga", adult = app.adult,
+                            novel = app.novel || s.isNovelSource, origin = Origin.Extension, icon = app.icon,
+                        ) to s
+                    }
+                }
+                val fromScripts = scripts.map { SourceInfo(it.id, it.name, it.lang, "Novel", novel = true, origin = Origin.Plugin, icon = it.iconUrl.ifEmpty { null }) to it }
+                val fresh = (fromApps + fromScripts).associateBy { it.first.id }
+                live.entries.removeAll { (id, catalog) -> catalog is SourceCatalog && catalog.info.origin in Dynamic && fresh[id]?.second !== catalog.source }
+                fresh.forEach { (id, pair) -> live.getOrPut(id) { SourceCatalog(pair.first, pair.second) } }
+                val custom = builtin.records().filter { it.id in 80020000L..80029999L }.map { SourceInfo(it.id, it.name, it.lang, "Manga", origin = Origin.Custom) }
+                val list = (fixed.filterNot { it.origin == Origin.Custom } + custom + fresh.values.map { it.first }).distinctBy { it.id }.sortedBy { it.name.lowercase() }
+                val before = _all.value.mapTo(HashSet()) { it.id }
+                _all.value = list
+                // Something installed by hand is meant to be used. Of a source in thirty languages, only the user's.
+                val known = prefs.getStringSet(SEEN, emptySet()).orEmpty()
+                val new = fresh.values.map { it.first }.filter { it.id !in before && "${it.id}" !in known }
+                if (new.isNotEmpty()) {
+                    prefs.edit { putStringSet(SEEN, known + new.map { "${it.id}" }) }
+                    val mine = setOf("en", "all", "", Locale.getDefault().language)
+                    val wanted = new.filter { it.lang.substringBefore('-') in mine }.ifEmpty { new.take(1) }
+                    replaceEnabled((ids.value + wanted.map { it.id }).distinct())
+                }
+            }
+        }
+        _all.asStateFlow()
+    }
+
+    private val revision = MutableStateFlow(0)
+
+    private val ids by lazy {
         val saved = prefs.getString(ENABLED, null)?.split(',')?.mapNotNull { it.toLongOrNull() }
-        MutableStateFlow((saved ?: Defaults.mapNotNull { name -> all.firstOrNull { it.name == name && !it.broken }?.id })
-            .mapNotNull { byId[it] })
+        MutableStateFlow(saved ?: (Defaults.mapNotNull { name -> fixed.firstOrNull { it.name == name && !it.broken }?.id }))
     }
 
     /** In the order the user added them. */
-    val enabled: StateFlow<List<SourceInfo>> by lazy { _enabled.asStateFlow() }
-
-    fun info(id: Long): SourceInfo? = byId[id]
-
-    fun setEnabled(id: Long, on: Boolean) {
-        val now = _enabled.value
-        val info = byId[id] ?: return
-        save(if (on) now.filterNot { it.id == id } + info else now.filterNot { it.id == id })
+    val enabled: StateFlow<List<SourceInfo>> by lazy {
+        combine(all, ids, ::pick).stateIn(scope, SharingStarted.Eagerly, pick(all.value, ids.value))
     }
 
-    fun replaceEnabled(ids: List<Long>) = save(ids.mapNotNull { byId[it] })
-
-    fun moveToFront(id: Long) {
-        val info = byId[id] ?: return
-        save(listOf(info) + _enabled.value.filterNot { it.id == id })
+    private fun pick(list: List<SourceInfo>, chosen: List<Long>): List<SourceInfo> {
+        val byId = list.associateBy { it.id }
+        return chosen.mapNotNull { byId[it] }
     }
 
-    private fun save(list: List<SourceInfo>) {
-        _enabled.value = list
-        prefs.edit { putString(ENABLED, list.joinToString(",") { it.id.toString() }) }
+    fun info(id: Long): SourceInfo? = all.value.firstOrNull { it.id == id }
+
+    fun setEnabled(id: Long, on: Boolean) = save(if (on) (ids.value + id).distinct() else ids.value - id)
+    fun replaceEnabled(list: List<Long>) = save(list.distinct())
+    fun moveToFront(id: Long) = save(listOf(id) + (ids.value - id))
+
+    private fun save(list: List<Long>) {
+        ids.value = list
+        prefs.edit { putString(ENABLED, list.joinToString(",")) }
+    }
+
+    /** Adds a site by address, for the site engines many scanlators share. */
+    suspend fun addSite(name: String, address: String, engine: BuiltinEngineType) {
+        val made = withContext(Dispatchers.IO) { builtin.addCustomSource(name, address, engine).getOrThrow() }
+        live.remove(made.id)
+        revision.value++
+        setEnabled(made.id, true)
+    }
+
+    fun removeSite(id: Long) {
+        builtin.removeCustomSource(id)
+        live.remove(id)
+        revision.value++
+        setEnabled(id, false)
     }
 
     /** Works for disabled sources too, so titles saved from them stay readable. */
-    fun get(id: Long): Catalog = live.getOrPut(id) {
+    suspend fun get(id: Long): Catalog {
+        live[id]?.let { return it }
+        extra.firstOrNull { it.info.id == id }?.let { return it }
         val parser = parserSources[id]
         if (parser != null) {
-            val info = byId[id] ?: SourceInfo(id, parser.title, parser.locale, "Manga")
-            ParserCatalog(info, context, context.parser(parser))
-        } else {
-            val source = builtin.create(id) as? HttpSource ?: error("This source is no longer available")
-            BuiltinCatalog(byId[id] ?: SourceInfo(id, source.name, source.lang, "Manga"), source)
+            val info = info(id) ?: SourceInfo(id, parser.title, parser.locale, "Manga")
+            return live.getOrPut(id) { ParserCatalog(info, context, context.parser(parser)) }
         }
+        builtin.create(id)?.let { source ->
+            val info = info(id) ?: SourceInfo(id, source.name, source.lang, "Manga", novel = source.isNovelSource)
+            return live.getOrPut(id) { SourceCatalog(info, source) }
+        }
+        // It comes from an extension or a plugin; those load in the background after a start.
+        extensions.ready.await()
+        plugins.ready.await()
+        repeat(20) {
+            live[id]?.let { return it }
+            delay(50)
+        }
+        error("The extension this title came from is not installed")
     }
 
     companion object {
         private const val ENABLED = "enabled"
+        private const val SEEN = "seen"
+        private val Dynamic = setOf(Origin.Extension, Origin.Plugin)
 
         val Defaults = listOf(
             "MangaDex", "WeebCentral", "Webtoons", "Mangakakalot", "Atsumaru", "ComicK", "Comic Asura",

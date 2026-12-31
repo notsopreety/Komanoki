@@ -1,0 +1,28 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- Centered rounded container with margin -->
+    <path
+        android:fillColor="#110909"
+        android:pathData="M24,8h48c8.84,0 16,7.16 16,16v48c0,8.84 -7.16,16 -16,16h-48c-8.84,0 -16,-7.16 -16,-16v-48c0,-8.84 7.16,-16 16,-16z" />
+    <path
+        android:fillColor="#1F1212"
+        android:pathData="M24,8h48c8.84,0 16,7.16 16,16v20h-80v-20c0,-8.84 7.16,-16 16,-16z" />
+    <!-- Blood Lotus Outer Petals -->
+    <path
+        android:fillColor="#DC2626"
+        android:pathData="M48,18c-5,8 -13,15 -13,23c0,10 7,16 13,18c6,-2 13,-8 13,-18c0,-8 -8,-15 -13,-23z" />
+    <!-- Inner Lotus Glow -->
+    <path
+        android:fillColor="#F87171"
+        android:pathData="M48,28c-2,5 -7,9 -7,14c0,5 4,9 7,10c3,-1 7,-5 7,-10c0,-5 -5,-9 -7,-14z" />
+    <!-- Base Book Scroll -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M48,76c-7,-3 -15,-5 -23,-5v-13c8,0 15,2 23,5c8,-3 15,-5 23,-5v13c-8,0 -15,2 -23,5z" />
+    <path
+        android:fillColor="#991B1B"
+        android:pathData="M46,62h4v15h-4z" />
+</vector>

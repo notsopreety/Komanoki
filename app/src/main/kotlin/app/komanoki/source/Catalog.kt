@@ -1,8 +1,15 @@
 package app.komanoki.source
 
+import androidx.compose.material3.Text
 import app.komanoki.data.Chapter
+import app.komanoki.data.Library
 import app.komanoki.data.Manga
+import eu.kanade.tachiyomi.source.ConfigurableSource
+import eu.kanade.tachiyomi.source.model.FilterList
 import okhttp3.Response
+import uy.kohesive.injekt.api.get
+
+enum class Origin { Builtin, Library, Extension, Plugin, Custom, Local }
 
 data class SourceInfo(
     val id: Long,
@@ -15,6 +22,11 @@ data class SourceInfo(
     val broken: Boolean = false,
     /** Read successfully from end to end when this version was made. */
     val tested: Boolean = false,
+    /** Text to read, not pages to look at. */
+    val novel: Boolean = false,
+    val origin: Origin = Origin.Library,
+    /** An address or a drawable, when the source brings its own icon. */
+    val icon: Any? = null,
 )
 
 data class Genre(val key: String, val title: String)
@@ -33,6 +45,8 @@ data class Filters(
     val genres: List<Genre> = emptyList(),
     val statuses: List<Status> = emptyList(),
     val manyGenres: Boolean = false,
+    /** Filters in the source's own shape. They hold their state themselves. */
+    val native: FilterList? = null,
 )
 
 data class Query(
@@ -40,8 +54,9 @@ data class Query(
     val text: String = "",
     val genres: Set<Genre> = emptySet(),
     val status: Status? = null,
+    val native: FilterList? = null,
 ) {
-    val filtered get() = genres.isNotEmpty() || status != null
+    val filtered get() = genres.isNotEmpty() || status != null || native != null
 }
 
 /** A page of listing results. Rows carry no database id yet. */
@@ -50,7 +65,7 @@ class Found(val items: List<Manga>, val hasNext: Boolean)
 /** [chapters] run from newest to oldest. */
 class Details(val manga: Manga, val chapters: List<Chapter>)
 
-data class PageRef(val url: String, val imageUrl: String? = null)
+data class PageRef(val url: String, val imageUrl: String? = null, val index: Int = 0)
 
 /** One site, whichever parser family serves it. */
 interface Catalog {
@@ -61,8 +76,14 @@ interface Catalog {
     suspend fun filters(): Filters = Filters()
     suspend fun details(row: Manga): Details
     suspend fun pages(row: Manga, chapter: Chapter): List<PageRef>
+    /** The chapter as HTML, for novels. */
+    suspend fun text(row: Manga, chapter: Chapter): String = error("This source has no text")
     suspend fun related(row: Manga): List<Manga> = emptyList()
     suspend fun webUrl(row: Manga): String?
+    suspend fun chapterUrl(chapter: Chapter): String? = null
+
+    /** Set when the source has settings of its own. */
+    val configurable: ConfigurableSource? get() = null
 
     /** Turns a page into the address of its image. */
     suspend fun resolve(page: PageRef): String

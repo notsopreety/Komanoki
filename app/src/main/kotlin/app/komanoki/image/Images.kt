@@ -10,6 +10,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.key
 import app.komanoki.data.Library
 import app.komanoki.net.OnBytes
 import app.komanoki.net.PageFiles
@@ -34,6 +35,7 @@ import coil3.request.crossfade
 import coil3.size.pxOrElse
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.awaitSuccess
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
@@ -41,11 +43,13 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.add
 import okhttp3.OkHttpClient
 import okio.ByteString.Companion.toByteString
 import okio.Path.Companion.toOkioPath
 import okio.Path.Companion.toPath
 import okio.buffer
+import uy.kohesive.injekt.api.get
 
 /** A cover, fetched with the headers its source needs. */
 data class Cover(val source: Long, val url: String) {
@@ -65,6 +69,8 @@ data class PageImage(
     val imageUrl: String?,
     val top: Int = 0,
     val bottom: Int = 0,
+    val left: Int = 0,
+    val right: Int = 0,
 ) {
     val key get() = "page:$chapterId:$index"
 }
@@ -89,6 +95,11 @@ class ImageStore(
     suspend fun cover(cover: Cover): DiskCache.Snapshot = withContext(Dispatchers.IO) {
         disk.openSnapshot(cover.key) ?: lock(cover.key).withLock {
             disk.openSnapshot(cover.key) ?: store(cover.key) { target ->
+                // A cover the user picked is a file of our own.
+                if (cover.url.startsWith("file:")) {
+                    java.io.File(java.net.URI(cover.url)).copyTo(target.toFile(), overwrite = true)
+                    return@store
+                }
                 val response = if (cover.source == 0L) plain.newCall(GET(cover.url)).awaitSuccess()
                 else library.source(cover.source).openCover(cover.url)
                 response.use { r -> disk.fileSystem.sink(target).buffer().use { it.writeAll(r.body.source()) } }
@@ -147,6 +158,35 @@ class ImageStore(
         opts.outWidth to opts.outHeight
     }
 
+    /** The part of a page that holds something, with its plain margins left out. Null when there is nothing worth cutting. */
+    suspend fun content(image: PageImage): Rect? = withContext(Dispatchers.IO) {
+        page(image).use { held ->
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(held.path, bounds)
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= 200) sample *= 2
+            // Very tall strips have no margins at the ends worth the memory of looking.
+            if (bounds.outHeight / sample > 3000) return@use null
+            val small = BitmapFactory.decodeFile(held.path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return@use null
+            val w = small.width
+            val h = small.height
+            val pixels = IntArray(w * h)
+            small.getPixels(pixels, 0, w, 0, 0, w, h)
+            small.recycle()
+            fun light(i: Int) = pixels[i].let { ((it shr 16 and 255) * 3 + (it shr 8 and 255) * 6 + (it and 255)) / 10 }
+            val paper = light(0)
+            // Only plain white or black paper counts as a margin.
+            if (paper in 40..215) return@use null
+            fun plain(count: Int, at: (Int) -> Int): Boolean { var off = 0; for (i in 0 until count) if (kotlin.math.abs(light(at(i)) - paper) > 24) off++; return off <= count / 100 }
+            var top = 0; while (top < h / 3 && plain(w) { top * w + it }) top++
+            var bottom = h; while (bottom > h * 2 / 3 && plain(w) { (bottom - 1) * w + it }) bottom--
+            var left = 0; while (left < w / 3 && plain(h) { it * w + left }) left++
+            var right = w; while (right > w * 2 / 3 && plain(h) { it * w + right - 1 }) right--
+            if (left + (w - right) < w / 50 && top + (h - bottom) < h / 50) null
+            else Rect((left - 1).coerceAtLeast(0) * sample, (top - 1).coerceAtLeast(0) * sample, ((right + 1) * sample).coerceAtMost(bounds.outWidth), ((bottom + 1) * sample).coerceAtMost(bounds.outHeight))
+        }
+    }
+
     /** Decodes whatever has arrived so far. The decoder leaves the missing rows empty. */
     suspend fun preview(image: PageImage): Preview? = withContext(Dispatchers.IO) {
         val path = part(image).path
@@ -180,12 +220,13 @@ class ImageStore(
                     } ?: error("Unsupported image format")
                     try {
                         var sample = 1
-                        while (decoder.width / (sample * 2) >= targetWidth) sample *= 2
+                        val width = if (image.right > 0) image.right - image.left else decoder.width
+                        while (width / (sample * 2) >= targetWidth) sample *= 2
                         val opts = BitmapFactory.Options().apply {
                             inSampleSize = sample
                             inPreferredConfig = config
                         }
-                        val rect = Rect(0, image.top, decoder.width, image.bottom.coerceAtMost(decoder.height))
+                        val rect = Rect(image.left, image.top, if (image.right > 0) image.right.coerceAtMost(decoder.width) else decoder.width, image.bottom.coerceAtMost(decoder.height))
                         decoder.decodeRegion(rect, opts) ?: error("Could not decode this page")
                     } finally {
                         decoder.recycle()

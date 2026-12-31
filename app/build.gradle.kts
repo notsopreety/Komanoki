@@ -24,6 +24,9 @@ android {
     // Release builds use the key named in local.properties (komanoki.signing=/path/to/signing.properties).
     // Without one they fall back to the debug key, which is fine for trying things out.
     val local = Properties().apply { rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use(::load) }
+    // Client ids of trackers that only talk to registered apps. Empty means users enter their own.
+    defaultConfig.buildConfigField("String", "ANILIST_CLIENT", "\"${local.getProperty("komanoki.anilist").orEmpty()}\"")
+    defaultConfig.buildConfigField("String", "MAL_CLIENT", "\"${local.getProperty("komanoki.mal").orEmpty()}\"")
     val signing = local.getProperty("komanoki.signing")?.let(::File)?.takeIf { it.exists() }
         ?.let { file -> Properties().apply { file.inputStream().use(::load) } }
     if (signing != null) {
@@ -82,6 +85,12 @@ baselineProfile { dexLayoutOptimization = true }
 dependencies {
     coreLibraryDesugaring(libs.desugar)
     implementation(project(":source"))
+    implementation(libs.serialization.protobuf)
+    implementation(libs.androidx.preference)
+    implementation(libs.appcompat)
+    implementation(libs.glance.appwidget)
+    implementation(libs.glance.material3)
+    implementation(libs.jsoup)
     "baselineProfile"(project(":baselineprofile"))
 
     implementation(platform(libs.compose.bom))

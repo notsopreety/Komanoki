@@ -1,0 +1,31 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- Centered rounded container with margin -->
+    <path
+        android:fillColor="#881337"
+        android:pathData="M24,8h48c8.84,0 16,7.16 16,16v48c0,8.84 -7.16,16 -16,16h-48c-8.84,0 -16,-7.16 -16,-16v-48c0,-8.84 7.16,-16 16,-16z" />
+    <path
+        android:fillColor="#9F1239"
+        android:pathData="M24,8h48c8.84,0 16,7.16 16,16v18h-80v-18c0,-8.84 7.16,-16 16,-16z" />
+    <!-- Celestial Gold Diamond / Seal Crest -->
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M48,16L64,32L48,48L32,32z" />
+    <path
+        android:fillColor="#78350F"
+        android:pathData="M48,22L58,32L48,42L38,32z" />
+    <!-- Center Martial Sword -->
+    <path
+        android:fillColor="#FEF08A"
+        android:pathData="M46,24h4v14h3v2h-3v4h-4v-4h-3v-2h3z" />
+    <!-- Open Book / Ancient Scroll -->
+    <path
+        android:fillColor="#FEF3C7"
+        android:pathData="M48,76c-7,-3 -15,-5 -23,-5v-20c8,0 15,2 23,5c8,-3 15,-5 23,-5v20c-8,0 -15,2 -23,5z" />
+    <path
+        android:fillColor="#B45309"
+        android:pathData="M46,55h4v21h-4z" />
+</vector>

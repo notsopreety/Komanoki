@@ -14,6 +14,7 @@ enum class BuiltinEngineType {
     MANHUAPLUS,
     COMICK,
     WEBTOONS,
+    NOVEL,
 }
 
 @Serializable

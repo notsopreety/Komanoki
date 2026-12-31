@@ -1,0 +1,34 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- Centered rounded container with margin -->
+    <path
+        android:fillColor="#2563EB"
+        android:pathData="M24,8h48c8.84,0 16,7.16 16,16v48c0,8.84 -7.16,16 -16,16h-48c-8.84,0 -16,-7.16 -16,-16v-48c0,-8.84 7.16,-16 16,-16z" />
+    <path
+        android:fillColor="#3B82F6"
+        android:pathData="M24,8h48c8.84,0 16,7.16 16,16v18h-80v-18c0,-8.84 7.16,-16 16,-16z" />
+    <!-- Friendly Character/Buddy Circle Backing -->
+    <path
+        android:fillColor="#93C5FD"
+        android:pathData="M48,22a14,14 0 1,0 0.001,0z" />
+    <!-- Buddy Eyes & Smile -->
+    <path
+        android:fillColor="#1E3A8A"
+        android:pathData="M43,30a2.5,2.5 0 1,1 0,-5a2.5,2.5 0 1,1 0,5z" />
+    <path
+        android:fillColor="#1E3A8A"
+        android:pathData="M53,30a2.5,2.5 0 1,1 0,-5a2.5,2.5 0 1,1 0,5z" />
+    <path
+        android:fillColor="#1E3A8A"
+        android:pathData="M45,36c1.5,2.5 4.5,2.5 6,0z" />
+    <!-- Open Book in hands -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M48,74c-7,-3 -15,-5 -23,-5v-22c8,0 15,2 23,5c8,-3 15,-5 23,-5v22c-8,0 -15,2 -23,5z" />
+    <path
+        android:fillColor="#1D4ED8"
+        android:pathData="M46,52h4v22h-4z" />
+</vector>

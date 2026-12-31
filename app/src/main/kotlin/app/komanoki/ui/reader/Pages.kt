@@ -1,6 +1,5 @@
 package app.komanoki.ui.reader
 
-import androidx.compose.runtime.setValue
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
@@ -43,7 +44,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
@@ -52,24 +57,27 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import app.komanoki.R
+import app.komanoki.data.PageTurn
 import app.komanoki.ui.components.Symbol
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.size.Precision
 import coil3.size.Size
-import eu.kanade.tachiyomi.source.model.Page
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.add
 import me.saket.telephoto.zoomable.ZoomSpec
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
 import me.saket.telephoto.zoomable.rememberZoomableImageState
 import me.saket.telephoto.zoomable.rememberZoomableState
 import me.saket.telephoto.zoomable.zoomable
+import uy.kohesive.injekt.api.get
 
 /** A row of the long strip: a band of a page, or the break after a chapter. */
 sealed interface Cell {
@@ -77,7 +85,7 @@ sealed interface Cell {
 }
 
 /** [bottom] is 0 until the page has arrived. */
-data class Band(val page: ReaderPage, val slice: Int, val top: Int, val bottom: Int, val width: Int) : Cell {
+data class Band(val page: ReaderPage, val slice: Int, val top: Int, val bottom: Int, val width: Int, val left: Int = 0) : Cell {
     override val key get() = "${page.key}:$slice"
 }
 
@@ -94,11 +102,15 @@ fun cellsOf(parts: List<Part>): List<Cell> = buildList {
                 add(Band(page, 0, 0, 0, 0))
                 continue
             }
-            val target = (state.width * 1.6f).coerceAtLeast(1f)
-            val count = ceil(state.height / target).toInt().coerceAtLeast(1)
-            val step = state.height / count.toFloat()
+            val x = state.crop?.left ?: 0
+            val y = state.crop?.top ?: 0
+            val width = state.crop?.width() ?: state.width
+            val height = state.crop?.height() ?: state.height
+            val target = (width * 1.6f).coerceAtLeast(1f)
+            val count = ceil(height / target).toInt().coerceAtLeast(1)
+            val step = height / count.toFloat()
             repeat(count) { i ->
-                add(Band(page, i, (i * step).roundToInt(), ((i + 1) * step).roundToInt(), state.width))
+                add(Band(page, i, y + (i * step).roundToInt(), y + ((i + 1) * step).roundToInt(), width, x))
             }
         }
         add(Break(part))
@@ -109,6 +121,8 @@ fun cellsOf(parts: List<Part>): List<Cell> = buildList {
 fun LongStrip(
     cells: List<Cell>,
     list: LazyListState,
+    sidePadding: Int,
+    gaps: Boolean,
     onPage: (ReaderPage) -> Unit,
     onRetry: (ReaderPage) -> Unit,
     onTap: (Offset) -> Unit,
@@ -134,7 +148,8 @@ fun LongStrip(
     ) {
         items(cells, key = { it.key }, contentType = { if (it is Band) it.bottom > 0 else null }) { cell ->
             // On tablets a strip at full width would be enormous.
-            Box(Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+            val gap = if (gaps && cell is Band && cell.slice == 0) 12.dp else 0.dp
+            Box(Modifier.padding(top = gap).widthIn(max = 720.dp).fillMaxWidth(1f - sidePadding / 50f)) {
                 when {
                     cell is Break -> Box(Modifier.fillMaxWidth().heightIn(min = 320.dp), Alignment.Center) { chapterBreak(cell.part) }
                     cell is Band && cell.bottom > 0 -> BandImage(cell)
@@ -154,7 +169,7 @@ private fun BandImage(band: Band) {
         val width = constraints.maxWidth
         val request = remember(band, width) {
             ImageRequest.Builder(context)
-                .data(band.page.image.copy(top = band.top, bottom = band.bottom))
+                .data(band.page.image.copy(top = band.top, bottom = band.bottom, left = band.left, right = band.left + band.width))
                 .size(Size(width, Int.MAX_VALUE / 2))
                 .precision(Precision.INEXACT)
                 .crossfade(false)
@@ -176,12 +191,17 @@ private fun BandImage(band: Band) {
 }
 
 /** What one swipe shows: one page, two facing pages, or the break after a chapter ([pages] is empty). */
-data class Leaf(val part: Part, val pages: List<ReaderPage>) {
-    val key get() = pages.firstOrNull()?.key ?: "break:${part.chapter.id}"
+data class Leaf(val part: Part, val pages: List<ReaderPage>, val half: Int = 0) {
+    val key get() = pages.firstOrNull()?.let { it.key + if (half == 2) ":2" else "" } ?: "break:${part.chapter.id}"
 }
 
 /** The first page of a chapter stands alone so facing pages line up as in print. */
-fun leavesOf(parts: List<Part>, double: Boolean): List<Leaf> = parts.flatMap { part ->
+fun leavesOf(parts: List<Part>, double: Boolean, split: Boolean = false): List<Leaf> = parts.flatMap { part ->
+    if (split && !double) return@flatMap part.pages.flatMap { page ->
+        val s = page.state
+        // A double page read on a narrow screen becomes two, in reading order.
+        if (s is PageState.Ready && s.width > s.height * 1.1f) listOf(Leaf(part, listOf(page), 1), Leaf(part, listOf(page), 2)) else listOf(Leaf(part, listOf(page)))
+    } + Leaf(part, emptyList())
     val groups = if (!double) part.pages.map(::listOf) else listOf(part.pages.take(1)) + part.pages.drop(1).chunked(2)
     groups.map { Leaf(part, it) } + Leaf(part, emptyList())
 }
@@ -191,6 +211,8 @@ fun Paged(
     leaves: List<Leaf>,
     pager: PagerState,
     rightToLeft: Boolean,
+    vertical: Boolean,
+    turn: PageTurn,
     onPage: (ReaderPage) -> Unit,
     onRetry: (ReaderPage) -> Unit,
     onTap: (Offset) -> Unit,
@@ -202,27 +224,76 @@ fun Paged(
             if (leaf != null) onPage(leaf.pages.lastOrNull() ?: leaf.part.pages.last())
         }
     }
-    HorizontalPager(
-        state = pager,
-        reverseLayout = rightToLeft,
-        beyondViewportPageCount = 1,
-        key = { leaves.getOrNull(it)?.key ?: it },
-        modifier = Modifier.fillMaxSize(),
-    ) { i ->
-        val leaf = leaves.getOrNull(i) ?: return@HorizontalPager
-        when (leaf.pages.size) {
+    val content: @Composable (Int) -> Unit = { i ->
+        val leaf = leaves.getOrNull(i)
+        if (leaf != null) Box(if (vertical) Modifier else Modifier.turned(pager, i, turn, rightToLeft)) { when (leaf.pages.size) {
             0 -> Box(Modifier.fillMaxSize(), Alignment.Center) { chapterBreak(leaf.part) }
-            1 -> SinglePage(leaf.pages[0], onRetry, onTap)
+            1 -> SinglePage(leaf.pages[0], leaf.half, rightToLeft, onRetry, onTap)
             else -> DoublePage(if (rightToLeft) leaf.pages.reversed() else leaf.pages, onRetry, onTap)
-        }
+        } }
+    }
+    val name: (Int) -> Any = { leaves.getOrNull(it)?.key ?: it }
+    if (vertical) VerticalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = name) { content(it) }
+    else HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, reverseLayout = rightToLeft, key = name) { i ->
+        // The page being turned lies on top of the one it uncovers.
+        Box(Modifier.zIndex(if (turn == PageTurn.Slide || turn == PageTurn.None) 0f else -i.toFloat())) { content(i) }
     }
 }
 
+/** Page turns other than sliding: pages stay put, and the leaving one folds over or fades. */
+private fun Modifier.turned(pager: PagerState, index: Int, turn: PageTurn, rtl: Boolean): Modifier {
+    if (turn != PageTurn.Curl && turn != PageTurn.Fade) return this
+    val dir = if (rtl) -1 else 1
+    fun away() = (pager.currentPage - index) + pager.currentPageOffsetFraction
+    return graphicsLayer {
+        translationX = away().coerceIn(-1f, 1f) * size.width * dir
+        if (turn == PageTurn.Fade) alpha = (1f - away()).coerceIn(0f, 1f)
+    }.then(
+        if (turn == PageTurn.Fade) Modifier else Modifier.drawWithContent {
+            val f = away()
+            if (f <= 0f || f >= 1f) { if (f < 1f) drawContent(); return@drawWithContent }
+            val w = size.width
+            // The fold runs from the free edge to the spine; the flap behind it shows the page's back.
+            val fold = if (rtl) w * f else w * (1f - f)
+            val flap = (w * f * 0.55f).coerceAtMost(if (rtl) w - fold else fold)
+            if (rtl) clipRect(left = fold) { this@drawWithContent.drawContent() } else clipRect(right = fold) { this@drawWithContent.drawContent() }
+            val left = if (rtl) fold else fold - flap
+            clipRect(left = left, right = left + flap) {
+                scale(-1f, 1f, Offset(fold, 0f)) { this@drawWithContent.drawContent() }
+                // Paper is not glass: only a hint of the print shows through.
+                drawRect(Color(0xFFF4F1EA).copy(alpha = 0.82f), Offset(left, 0f), size.copy(width = flap))
+                val shade = listOf(Color.Black.copy(alpha = 0.28f), Color.Transparent, Color.Black.copy(alpha = 0.12f))
+                drawRect(Brush.horizontalGradient(if (rtl) shade.reversed() else shade, left, left + flap), Offset(left, 0f), size.copy(width = flap))
+            }
+            // Shadow the flap casts on the page beside it, and on the page below.
+            val cast = w * 0.05f
+            if (rtl) {
+                drawRect(Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.25f), Color.Transparent), left + flap, left + flap + cast), Offset(left + flap, 0f), size.copy(width = cast))
+                drawRect(Brush.horizontalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.3f)), fold - cast, fold), Offset(fold - cast, 0f), size.copy(width = cast))
+            } else {
+                drawRect(Brush.horizontalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.25f)), left - cast, left), Offset(left - cast, 0f), size.copy(width = cast))
+                drawRect(Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.3f), Color.Transparent), fold, fold + cast), Offset(fold, 0f), size.copy(width = cast))
+            }
+        },
+    )
+}
+
 @Composable
-private fun SinglePage(page: ReaderPage, onRetry: (ReaderPage) -> Unit, onTap: (Offset) -> Unit) {
-    if (page.state is PageState.Ready) {
+private fun SinglePage(page: ReaderPage, half: Int, rtl: Boolean, onRetry: (ReaderPage) -> Unit, onTap: (Offset) -> Unit) {
+    val state = page.state
+    if (state is PageState.Ready) {
+        val crop = state.crop ?: android.graphics.Rect(0, 0, state.width, state.height)
+        val image = when {
+            half == 0 && state.crop == null -> page.image
+            half == 0 -> page.image.copy(left = crop.left, right = crop.right, top = crop.top, bottom = crop.bottom)
+            else -> {
+                val middle = crop.centerX()
+                val first = (half == 1) != rtl
+                page.image.copy(left = if (first) crop.left else middle, right = if (first) middle else crop.right, top = crop.top, bottom = crop.bottom)
+            }
+        }
         ZoomableAsyncImage(
-            model = page.image,
+            model = image,
             contentDescription = "Page ${page.index + 1}",
             state = rememberZoomableImageState(rememberZoomableState(ZoomSpec(maxZoomFactor = 4f))),
             onClick = onTap,

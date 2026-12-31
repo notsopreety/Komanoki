@@ -11,6 +11,9 @@ import kotlinx.coroutines.flow.filter
 class PageFiles(context: Context) {
     private val root = (context.getExternalFilesDir(null) ?: context.filesDir).resolve("downloads")
 
+    /** A font the user brought for novels. */
+    val ownFont: File = context.filesDir.resolve("novel-font")
+
     /** Half-finished pages the reader can pick up again. The system may clear them. */
     val partial: File = context.cacheDir.resolve("partial").apply { mkdirs() }
 

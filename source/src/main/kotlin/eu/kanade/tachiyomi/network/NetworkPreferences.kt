@@ -6,6 +6,6 @@ import android.content.SharedPreferences
 class NetworkPreferences(private val prefs: SharedPreferences) {
     val dohProvider: Int get() = prefs.getInt("doh_provider", -1)
     val defaultUserAgent: String
-        get() = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) " +
+        get() = prefs.getString("user_agent", null)?.takeIf { it.isNotBlank() } ?: "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) " +
             "Chrome/130.0.6723.102 Mobile Safari/537.36"
 }

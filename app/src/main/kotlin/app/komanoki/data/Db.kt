@@ -1,5 +1,7 @@
 package app.komanoki.data
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.items
 import androidx.room.AutoMigration
 import androidx.room.ColumnInfo
 import androidx.room.Dao
@@ -15,11 +17,17 @@ import androidx.room.Query
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.Update
+import androidx.room.Upsert
 import androidx.room.migration.AutoMigrationSpec
 import androidx.sqlite.db.SupportSQLiteDatabase
-import androidx.room.Upsert
+import app.komanoki.extension.Stores
 import app.komanoki.source.Status
+import app.komanoki.ui.components.Markdown
+import eu.kanade.tachiyomi.source.model.rating
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
 
 @Entity(
     tableName = "manga",
@@ -56,6 +64,17 @@ data class Manga(
     val branch: String? = null,
     /** Chapters found by the background check that the user has not looked at yet. */
     @ColumnInfo(defaultValue = "0") val newChapters: Int = 0,
+    @ColumnInfo(defaultValue = "0") val novel: Boolean = false,
+    /** The user's own words about it, as Markdown. */
+    val notes: String? = null,
+    /** Fields the user edited, comma separated. A refresh leaves them alone. */
+    val locked: String? = null,
+    /** Place among the user's favourites, from 1. 0 is none. */
+    @ColumnInfo(defaultValue = "0") val favourite: Int = 0,
+    /** When the next chapter is likely, judged by past gaps. */
+    @ColumnInfo(defaultValue = "0") val nextAt: Long = 0,
+    /** Scanlators whose chapters stay hidden, one per line. */
+    val hiddenGroups: String? = null,
 ) {
     val state: Status get() = Status.entries.getOrElse(status) { Status.Unknown }
 
@@ -86,7 +105,79 @@ data class Chapter(
     @ColumnInfo(defaultValue = "0") val volume: Int = 0,
     val branch: String? = null,
     @ColumnInfo(defaultValue = "0") val downloaded: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val bookmarked: Boolean = false,
+    /** When a refresh first saw it, for the updates feed. 0 for those that came with the title. */
+    @ColumnInfo(defaultValue = "0", index = true) val foundAt: Long = 0,
 )
+
+/** A shelf in the library. Shelves may sit inside another one. */
+@Entity(tableName = "category")
+@Serializable
+data class Category(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val position: Int,
+    val parent: Long = 0,
+    /** Left out when the whole library is checked for new chapters. */
+    val skipUpdates: Boolean = false,
+    val hidden: Boolean = false,
+)
+
+@Entity(
+    tableName = "manga_category", primaryKeys = ["mangaId", "categoryId"], indices = [Index("categoryId")],
+    foreignKeys = [
+        ForeignKey(Manga::class, ["id"], ["mangaId"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(Category::class, ["id"], ["categoryId"], onDelete = ForeignKey.CASCADE),
+    ],
+)
+data class MangaCategory(val mangaId: Long, val categoryId: Long)
+
+/** A title's entry on a tracking service. */
+@Entity(
+    tableName = "track", indices = [Index("mangaId", "service", unique = true)],
+    foreignKeys = [ForeignKey(Manga::class, ["id"], ["mangaId"], onDelete = ForeignKey.CASCADE)],
+)
+data class Track(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val mangaId: Long,
+    val service: Int,
+    val remoteId: Long,
+    /** The list entry, where the service numbers those separately. */
+    val entryId: Long? = null,
+    val title: String,
+    val url: String,
+    val status: TrackStatus = TrackStatus.Reading,
+    /** 0 to 100; 0 is unrated. */
+    val score: Int = 0,
+    val progress: Float = 0f,
+    val total: Int = 0,
+    val startedAt: Long = 0,
+    val finishedAt: Long = 0,
+    /** Changed here but not yet accepted by the service. */
+    val pending: Boolean = false,
+)
+
+enum class TrackStatus(val label: String) {
+    Reading("Reading"), Completed("Completed"), OnHold("On hold"), Dropped("Dropped"), Planned("Plan to read"), Rereading("Rereading")
+}
+
+/** A passage worth keeping, from a novel. */
+@Entity(
+    tableName = "quote", indices = [Index("mangaId")],
+    foreignKeys = [ForeignKey(Manga::class, ["id"], ["mangaId"], onDelete = ForeignKey.CASCADE)],
+)
+data class Quote(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val mangaId: Long,
+    val chapterId: Long,
+    val chapterName: String,
+    val text: String,
+    val at: Long,
+)
+
+data class CategoryCount(@Embedded val category: Category, val titles: Int)
+data class UpdateItem(@Embedded val chapter: Chapter, @Embedded(prefix = "m_") val manga: Manga)
+data class SourceCount(val source: Long, val titles: Int)
 
 enum class DownloadState { Queued, Running, Failed }
 
@@ -113,6 +204,7 @@ data class InsightRow(@PrimaryKey val mangaId: Long, val json: String, val fetch
 
 /** Reading totals for one day, counted from the epoch. */
 @Entity(tableName = "reading_day")
+@Serializable
 data class ReadingDay(@PrimaryKey val day: Long, val pages: Int, val seconds: Int)
 
 data class DownloadItem(
@@ -124,7 +216,7 @@ data class DownloadItem(
 /** A title with saved chapters. */
 data class SavedTitle(@Embedded val manga: Manga, val chapters: Int)
 
-data class LibraryItem(@Embedded val manga: Manga, val unread: Int, val saved: Int, val newestAt: Long)
+data class LibraryItem(@Embedded val manga: Manga, val unread: Int, val saved: Int, val newestAt: Long, val total: Int)
 
 data class ReadingItem(
     @Embedded val manga: Manga,
@@ -136,7 +228,7 @@ data class ReadingItem(
     val progress: Float get() = if (pageCount > 0) ((lastPage + 1f) / pageCount).coerceIn(0f, 1f) else 0f
 }
 
-private const val MANGA_COLUMNS = "m.id AS m_id, m.source AS m_source, m.url AS m_url, m.title AS m_title, m.cover AS m_cover, m.author AS m_author, m.description AS m_description, m.genre AS m_genre, m.status AS m_status, m.rating AS m_rating, m.inLibrary AS m_inLibrary, m.addedAt AS m_addedAt, m.lastReadAt AS m_lastReadAt, m.fetchedAt AS m_fetchedAt, m.seenAt AS m_seenAt, m.readerMode AS m_readerMode, m.seed AS m_seed, m.publicUrl AS m_publicUrl, m.altTitles AS m_altTitles, m.adult AS m_adult, m.remoteId AS m_remoteId, m.branch AS m_branch, m.newChapters AS m_newChapters"
+private const val MANGA_COLUMNS = "m.id AS m_id, m.source AS m_source, m.url AS m_url, m.title AS m_title, m.cover AS m_cover, m.author AS m_author, m.description AS m_description, m.genre AS m_genre, m.status AS m_status, m.rating AS m_rating, m.inLibrary AS m_inLibrary, m.addedAt AS m_addedAt, m.lastReadAt AS m_lastReadAt, m.fetchedAt AS m_fetchedAt, m.seenAt AS m_seenAt, m.readerMode AS m_readerMode, m.seed AS m_seed, m.publicUrl AS m_publicUrl, m.altTitles AS m_altTitles, m.adult AS m_adult, m.remoteId AS m_remoteId, m.branch AS m_branch, m.newChapters AS m_newChapters, m.novel AS m_novel, m.notes AS m_notes, m.locked AS m_locked, m.favourite AS m_favourite, m.nextAt AS m_nextAt, m.hiddenGroups AS m_hiddenGroups"
 
 @Dao
 interface MangaDao {
@@ -149,7 +241,8 @@ interface MangaDao {
     @Query(
         """SELECT m.*, (SELECT COUNT(*) FROM chapter c WHERE c.mangaId = m.id AND c.read = 0 AND c.branch IS COALESCE(m.branch, c.branch)) AS unread,
         (SELECT COUNT(*) FROM chapter c WHERE c.mangaId = m.id AND c.downloaded = 1) AS saved,
-        COALESCE((SELECT MAX(uploadedAt) FROM chapter c WHERE c.mangaId = m.id), 0) AS newestAt
+        COALESCE((SELECT MAX(uploadedAt) FROM chapter c WHERE c.mangaId = m.id), 0) AS newestAt,
+        (SELECT COUNT(*) FROM chapter c WHERE c.mangaId = m.id) AS total
         FROM manga m WHERE m.inLibrary = 1 ORDER BY MAX(m.lastReadAt, m.addedAt) DESC""",
     )
     fun library(): Flow<List<LibraryItem>>
@@ -224,6 +317,30 @@ interface MangaDao {
     @Query("SELECT i.* FROM insight i JOIN manga m ON m.id = i.mangaId WHERE i.json != '' AND (m.inLibrary = 1 OR m.lastReadAt > 0) ORDER BY m.lastReadAt DESC LIMIT 60")
     fun insights(): Flow<List<InsightRow>>
 
+    @Query("UPDATE manga SET notes = :notes WHERE id = :id")
+    suspend fun setNotes(id: Long, notes: String?)
+
+    @Query("UPDATE manga SET hiddenGroups = :groups WHERE id = :id")
+    suspend fun setHiddenGroups(id: Long, groups: String?)
+
+    @Query("UPDATE manga SET nextAt = :at WHERE id = :id")
+    suspend fun setNext(id: Long, at: Long)
+
+    @Query("UPDATE manga SET favourite = :rank WHERE id = :id")
+    suspend fun setFavourite(id: Long, rank: Int)
+
+    @Query("SELECT * FROM manga WHERE favourite > 0 ORDER BY favourite")
+    fun favourites(): Flow<List<Manga>>
+
+    @Query("SELECT * FROM manga WHERE inLibrary = 1 AND nextAt > 0 ORDER BY nextAt")
+    fun upcoming(): Flow<List<Manga>>
+
+    @Query("SELECT source, COUNT(*) AS titles FROM manga WHERE inLibrary = 1 GROUP BY source")
+    fun sourceCounts(): Flow<List<SourceCount>>
+
+    @Query("SELECT * FROM manga WHERE inLibrary = 1 AND source = :source ORDER BY title")
+    fun ofSource(source: Long): Flow<List<Manga>>
+
     /** Listing leftovers the user never opened again. */
     @Query("DELETE FROM manga WHERE inLibrary = 0 AND lastReadAt = 0 AND seenAt < :before AND NOT EXISTS (SELECT 1 FROM chapter c WHERE c.mangaId = manga.id AND c.downloaded = 1)")
     suspend fun prune(before: Long)
@@ -279,11 +396,13 @@ interface ChapterDao {
             val o = old[new.url] ?: return@map new
             new.copy(
                 id = o.id, read = o.read, lastPage = o.lastPage,
-                pageCount = o.pageCount, lastReadAt = o.lastReadAt, downloaded = o.downloaded,
+                pageCount = o.pageCount, lastReadAt = o.lastReadAt, downloaded = o.downloaded, bookmarked = o.bookmarked, foundAt = o.foundAt,
             )
         }
         val fresh = merged.filter { it.id == 0L }
-        insert(fresh)
+        // What came with the title is not news; what appears later is.
+        val now = System.currentTimeMillis()
+        insert(if (old.isEmpty()) fresh else fresh.map { it.copy(foundAt = now) })
         update(merged.filter { it.id != 0L && it != old[it.url] })
         val keep = fetched.mapTo(HashSet()) { it.url }
         // Chapters saved on the device outlive their removal from the site.
@@ -305,6 +424,21 @@ interface ChapterDao {
     /** Marks this chapter and everything older. */
     @Query("UPDATE chapter SET read = 1 WHERE mangaId = :mangaId AND position >= :position")
     suspend fun markReadUpTo(mangaId: Long, position: Int)
+
+    @Query("UPDATE chapter SET bookmarked = :value WHERE id IN (:ids)")
+    suspend fun setBookmarked(ids: List<Long>, value: Boolean)
+
+    @Query("UPDATE chapter SET read = :read, lastPage = 0 WHERE id IN (:ids)")
+    suspend fun setReadAll(ids: List<Long>, read: Boolean)
+
+    @Query(
+        """SELECT c.*, $MANGA_COLUMNS FROM chapter c JOIN manga m ON m.id = c.mangaId
+        WHERE m.inLibrary = 1 AND c.foundAt > 0 ORDER BY c.foundAt DESC, c.position LIMIT :limit""",
+    )
+    fun updates(limit: Int): Flow<List<UpdateItem>>
+
+    @Query("UPDATE chapter SET foundAt = 0 WHERE foundAt > 0")
+    suspend fun clearUpdates()
 
     @Query("UPDATE chapter SET read = 1 WHERE mangaId = :mangaId AND url IN (:urls)")
     suspend fun markReadByUrl(mangaId: Long, urls: List<String>)
@@ -370,13 +504,92 @@ class From1 : AutoMigrationSpec {
 }
 
 @Database(
-    entities = [Manga::class, Chapter::class, Download::class, InsightRow::class, ReadingDay::class],
-    version = 2,
-    autoMigrations = [AutoMigration(1, 2, From1::class)],
+    entities = [Manga::class, Chapter::class, Download::class, InsightRow::class, ReadingDay::class,
+        Category::class, MangaCategory::class, Track::class, Quote::class],
+    version = 3,
+    autoMigrations = [AutoMigration(1, 2, From1::class), AutoMigration(2, 3)],
 )
 abstract class Db : RoomDatabase() {
     abstract fun manga(): MangaDao
     abstract fun chapters(): ChapterDao
     abstract fun downloads(): DownloadDao
     abstract fun stats(): StatsDao
+    abstract fun categories(): CategoryDao
+    abstract fun tracks(): TrackDao
+    abstract fun quotes(): QuoteDao
+}
+
+@Dao
+interface CategoryDao {
+    @Query("SELECT c.*, (SELECT COUNT(*) FROM manga_category x JOIN manga m ON m.id = x.mangaId WHERE x.categoryId = c.id AND m.inLibrary = 1) AS titles FROM category c ORDER BY position")
+    fun observe(): Flow<List<CategoryCount>>
+
+    @Query("SELECT * FROM category ORDER BY position")
+    suspend fun all(): List<Category>
+
+    @Query("SELECT * FROM manga_category")
+    fun links(): Flow<List<MangaCategory>>
+
+    @Query("SELECT categoryId FROM manga_category WHERE mangaId = :mangaId")
+    suspend fun of(mangaId: Long): List<Long>
+
+    @Insert
+    suspend fun insert(category: Category): Long
+
+    @Update
+    suspend fun update(categories: List<Category>)
+
+    @Query("DELETE FROM category WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("UPDATE category SET parent = 0 WHERE parent = :id")
+    suspend fun orphan(id: Long)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun link(links: List<MangaCategory>)
+
+    @Query("DELETE FROM manga_category WHERE mangaId = :mangaId")
+    suspend fun unlink(mangaId: Long)
+
+    @Query("DELETE FROM manga_category WHERE mangaId = :mangaId AND categoryId = :categoryId")
+    suspend fun unlink(mangaId: Long, categoryId: Long)
+
+    @Transaction
+    suspend fun set(mangaId: Long, categoryIds: Collection<Long>) {
+        unlink(mangaId)
+        link(categoryIds.map { MangaCategory(mangaId, it) })
+    }
+}
+
+@Dao
+interface TrackDao {
+    @Query("SELECT * FROM track WHERE mangaId = :mangaId ORDER BY service")
+    fun observe(mangaId: Long): Flow<List<Track>>
+
+    @Query("SELECT * FROM track WHERE mangaId = :mangaId")
+    suspend fun of(mangaId: Long): List<Track>
+
+    @Query("SELECT * FROM track")
+    fun all(): Flow<List<Track>>
+
+    @Query("SELECT * FROM track WHERE pending = 1")
+    suspend fun pending(): List<Track>
+
+    @Upsert
+    suspend fun put(track: Track)
+
+    @Query("DELETE FROM track WHERE mangaId = :mangaId AND service = :service")
+    suspend fun delete(mangaId: Long, service: Int)
+}
+
+@Dao
+interface QuoteDao {
+    @Query("SELECT * FROM quote WHERE mangaId = :mangaId ORDER BY at DESC")
+    fun of(mangaId: Long): Flow<List<Quote>>
+
+    @Insert
+    suspend fun add(quote: Quote)
+
+    @Query("DELETE FROM quote WHERE id = :id")
+    suspend fun delete(id: Long)
 }

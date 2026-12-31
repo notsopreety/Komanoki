@@ -1,10 +1,11 @@
 package app.komanoki.ui.reader
 
-import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -34,11 +35,14 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.add
 import okio.buffer
+import uy.kohesive.injekt.api.get
 
 sealed interface PageState {
     data object Waiting : PageState
-    data class Ready(val width: Int, val height: Int) : PageState
+    /** [crop] is the part worth showing, when the user wants margins gone. */
+    data class Ready(val width: Int, val height: Int, val crop: android.graphics.Rect? = null) : PageState
     data class Failed(val reason: String) : PageState
 }
 
@@ -146,8 +150,14 @@ class ReaderViewModel(
             pages.mapIndexed { i, p ->
                 ReaderPage(chapter.id, i, PageImage(manga.source, manga.id, chapter.id, i, p.url, p.imageUrl))
             },
-            c.library.next(chapter), c.library.previous(chapter),
+            nextOf(chapter), c.library.previous(chapter),
         )
+    }
+
+    private suspend fun nextOf(chapter: Chapter): Chapter? {
+        var next = c.library.next(chapter)
+        if (c.settings.state.value.skipRead) while (next?.read == true) next = c.library.next(next) ?: break
+        return next
     }
 
     /** Attaches the next chapter before the reader gets there, so the story never stops at a chapter break. */
@@ -251,8 +261,9 @@ class ReaderViewModel(
                     looks.trySend(Unit)
                 }
             }
-            page.ratio = h / w.toFloat()
-            PageState.Ready(w, h)
+            val crop = if (c.settings.state.value.cropBorders) runCatching { c.images.content(page.image) }.getOrNull() else null
+            page.ratio = if (crop != null) crop.height() / crop.width().toFloat() else h / w.toFloat()
+            PageState.Ready(w, h, crop)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -322,7 +333,9 @@ class ReaderViewModel(
         // The app scope lets this finish even when the screen is going away.
         c.scope.launch {
             val now = System.currentTimeMillis()
+            val was = chapterDao.get(part.chapter.id)?.read == true
             chapterDao.saveProgress(part.chapter.id, index, part.pages.size, finished, now)
+            if (finished && !was) c.finished(part.chapter)
             if (pages > 0 || time > 0) c.db.stats().add(java.time.LocalDate.now().toEpochDay(), pages, time)
         }
     }

@@ -1,6 +1,5 @@
 package app.komanoki.ui.downloads
 
-import androidx.compose.ui.graphics.Color
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +29,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -45,11 +46,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.komanoki.LocalContainer
 import app.komanoki.R
 import app.komanoki.data.DownloadState
-import app.komanoki.data.Manga
 import app.komanoki.data.SavedTitle
+import app.komanoki.ui.Go
 import app.komanoki.ui.components.CoverImage
 import app.komanoki.ui.components.Loading
 import app.komanoki.ui.components.Message
+import app.komanoki.ui.components.Page
 import app.komanoki.ui.components.SectionTitle
 import app.komanoki.ui.components.Symbol
 import app.komanoki.ui.components.rowColors
@@ -61,7 +63,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun DownloadsScreen(open: (Manga, String) -> Unit, back: () -> Unit) {
+fun DownloadsScreen(go: Go) {
+    val open = go.open
+    val back = go.back
     val c = LocalContainer.current
     val scope = rememberCoroutineScope()
     val queue by c.downloads.queue.collectAsStateWithLifecycle(null)
@@ -73,7 +77,7 @@ fun DownloadsScreen(open: (Manga, String) -> Unit, back: () -> Unit) {
     val context = LocalContext.current
     val size by produceState(-1L, saved) { value = withContext(Dispatchers.IO) { c.files.size() } }
 
-    Scaffold(
+    Page(
         topBar = {
             TopAppBar(
                 title = { Text("Downloads") },
@@ -96,13 +100,13 @@ fun DownloadsScreen(open: (Manga, String) -> Unit, back: () -> Unit) {
         val titles = saved
         if (waiting == null || titles == null) {
             Loading(Modifier.padding(padding))
-            return@Scaffold
+            return@Page
         }
         if (waiting.isEmpty() && titles.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(padding), Alignment.Center) {
                 Message(R.drawable.ic_download, "Nothing saved yet", "Open a title and tap the download button. Saved chapters open without a connection.")
             }
-            return@Scaffold
+            return@Page
         }
         Box(Modifier.fillMaxSize(), Alignment.TopCenter) {
             LazyColumn(

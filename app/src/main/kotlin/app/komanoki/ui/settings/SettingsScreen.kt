@@ -1,323 +1,422 @@
 package app.komanoki.ui.settings
 
+import app.komanoki.ui.theme.supportsWallpaperColor
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.net.Network
+import android.net.Uri
+import android.text.format.DateUtils
 import android.text.format.Formatter
+import android.view.View
+import android.webkit.CookieManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LargeFlexibleTopAppBar
-import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedListItem
-import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.unit.dp
-import androidx.navigation3.runtime.NavKey
+import androidx.core.content.edit
+import androidx.room.Update
+import app.komanoki.App
 import app.komanoki.BuildConfig
 import app.komanoki.LocalContainer
 import app.komanoki.R
+import app.komanoki.data.AppSettings
+import app.komanoki.data.Backup
 import app.komanoki.data.Download
 import app.komanoki.data.Library
-import app.komanoki.data.Quality
-import app.komanoki.data.ReaderMode
+import app.komanoki.data.Manga
 import app.komanoki.data.Settings
-import app.komanoki.data.ThemeMode
+import app.komanoki.data.Sync
 import app.komanoki.data.friendly
+import app.komanoki.extension.Extensions
+import app.komanoki.extension.Offer
+import app.komanoki.novel.Narration
+import app.komanoki.novel.Translation
+import app.komanoki.novel.TranslatorDetails
+import app.komanoki.novel.Translators
 import app.komanoki.ui.AboutKey
 import app.komanoki.ui.DownloadsKey
+import app.komanoki.ui.Go
+import app.komanoki.ui.SettingsPageKey
 import app.komanoki.ui.SourcesKey
-import app.komanoki.ui.StatsKey
-import app.komanoki.ui.components.Choice
+import app.komanoki.ui.StoresKey
+import app.komanoki.ui.TrackersKey
+import app.komanoki.ui.UpdateKey
+import app.komanoki.ui.Welcome
+import app.komanoki.ui.browse.Pick
+import app.komanoki.ui.canLock
+import app.komanoki.ui.components.Ask
+import app.komanoki.ui.components.Confirm
+import app.komanoki.ui.components.Line
+import app.komanoki.ui.components.Message
+import app.komanoki.ui.components.Page
+import app.komanoki.ui.components.SearchField
 import app.komanoki.ui.components.SectionTitle
-import app.komanoki.ui.components.Symbol
-import app.komanoki.ui.components.rowColors
-import app.komanoki.ui.detail.details
+import app.komanoki.ui.components.SubPage
+import app.komanoki.ui.components.SwitchLine
+import app.komanoki.ui.components.languageName
 import app.komanoki.ui.detail.rememberNotifyRequest
+import app.komanoki.ui.library.Shelf
 import app.komanoki.ui.theme.LocalSettings
 import app.komanoki.ui.theme.SeedChoices
-import app.komanoki.ui.theme.supportsWallpaperColor
 import app.komanoki.work.Downloads
+import app.komanoki.work.Reports
+import app.komanoki.work.SyncWorker
 import app.komanoki.work.UpdateWorker
+import eu.kanade.tachiyomi.source.Source
 import java.time.LocalDate
-import kotlinx.coroutines.CancellationException
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.add
 
-private class Toggle(
-    val icon: Int,
-    val title: String,
-    val body: String,
-    val checked: Boolean,
-    val set: (Boolean) -> Unit,
-)
+/** One thing to adjust. Kept as data so pages and search draw from the same list. */
+sealed class Item(val title: String, val body: String?, val icon: Int?) {
+    class Toggle(title: String, body: String? = null, icon: Int? = null, val on: Boolean, val enabled: Boolean = true, val set: (Boolean) -> Unit) : Item(title, body, icon)
+    class Choice(title: String, val options: List<String>, val chosen: Int, icon: Int? = null, val hints: List<String>? = null, val set: (Int) -> Unit) : Item(title, null, icon)
+    class Amount(title: String, val value: Float, val range: ClosedFloatingPointRange<Float>, val steps: Int, val label: String, icon: Int? = null, val set: (Float) -> Unit) : Item(title, null, icon)
+    class Action(title: String, body: String? = null, icon: Int? = null, val enabled: Boolean = true, val run: () -> Unit) : Item(title, body, icon)
+    class Custom(title: String, val draw: @Composable () -> Unit) : Item(title, null, null)
+}
+
+class Group(val title: String, val items: List<Item>)
+class SettingsDef(val id: String, val title: String, val body: String, val icon: Int, val groups: List<Group>)
+
+private inline fun <reified T : Enum<T>> choice(title: String, now: T, noinline label: (T) -> String, icon: Int? = null, noinline hint: ((T) -> String)? = null, crossinline set: (T) -> Unit): Item {
+    val all = enumValues<T>()
+    return Item.Choice(title, all.map(label), now.ordinal, icon, hint?.let { h -> all.map(h) }) { set(all[it]) }
+}
 
 @Composable
-fun SettingsScreen(go: (NavKey) -> Unit) {
+private fun rememberPages(go: Go, say: (String) -> Unit): List<SettingsDef> {
     val c = LocalContainer.current
     val s = LocalSettings.current
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    val enabled by produceState(-1) { withContext(Dispatchers.Default) { c.catalogs.enabled }.collect { value = it.size } }
-    val snackbar = remember { SnackbarHostState() }
-    val ask = rememberNotifyRequest()
-    val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var cacheSize by remember { mutableLongStateOf(-1L) }
-    LaunchedEffect(Unit) { cacheSize = withContext(Dispatchers.IO) { c.diskCache.size } }
-
-    fun attempt(block: suspend () -> String) = scope.launch {
-        snackbar.showSnackbar(
-            try {
-                block()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                e.friendly()
-            },
-        )
-    }
+    val ask = rememberNotifyRequest()
+    val set: (AppSettings.() -> AppSettings) -> Unit = { c.settings.update(it) }
+    var sizes by remember { mutableStateOf(-1L to -1L) }
+    LaunchedEffect(Unit) { sizes = withContext(Dispatchers.IO) { c.diskCache.size to c.files.size() } }
+    fun attempt(block: suspend () -> String) = c.scope.launch { say(try { block() } catch (e: Exception) { e.friendly() }) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri != null) attempt {
-            "Saved ${c.backup.write(context.contentResolver.openOutputStream(uri, "wt") ?: error("Could not write to that file"))} titles"
-        }
+        if (uri != null) attempt { "Saved ${c.backup.write(context.contentResolver.openOutputStream(uri, "wt") ?: error("Could not write to that file"))} titles" }
     }
     val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) attempt {
-            "Restored ${c.backup.read(context.contentResolver.openInputStream(uri) ?: error("Could not open that file"))} titles"
+        if (uri != null) attempt { "Restored ${c.backup.read(context.contentResolver.openInputStream(uri) ?: error("Could not open that file"))} titles" }
+    }
+    val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            set { copy(syncFolder = uri.toString()) }
+            SyncWorker.schedule(context, true)
+            attempt { c.sync.run() }
         }
     }
+    var clear by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    clear?.let { (what, run) -> Confirm("Are you sure?", what, "Clear", R.drawable.ic_delete_sweep, { clear = null }, run) }
 
-    val look = buildList {
-        if (supportsWallpaperColor) {
-            add(Toggle(R.drawable.ic_wallpaper, "Wallpaper colors", "Material You palette from your home screen", s.dynamicColor) {
-                c.settings.update { copy(dynamicColor = it) }
-            })
-        }
-        add(Toggle(R.drawable.ic_palette, "Colors from covers", "Each title tints its own pages", s.coverColors) {
-            c.settings.update { copy(coverColors = it) }
-        })
-        add(Toggle(R.drawable.ic_contrast, "Pure black", "Saves power on OLED screens in dark theme", s.pureBlack) {
-            c.settings.update { copy(pureBlack = it) }
-        })
-    }
-    val reading = listOf(
-        Toggle(R.drawable.ic_auto_stories, "Two pages side by side", "On wide windows, in page-by-page modes", s.twoPages) {
-            c.settings.update { copy(twoPages = it) }
-        },
-        Toggle(R.drawable.ic_screen_lock_portrait, "Keep screen on", "While the reader is open", s.keepScreenOn) {
-            c.settings.update { copy(keepScreenOn = it) }
-        },
-        Toggle(R.drawable.ic_visibility_off, "Incognito", "Keep nothing about what you read from now on", s.incognito) {
-            c.settings.update { copy(incognito = it) }
-        },
-    )
-    val network = listOf(
-        Toggle(R.drawable.ic_wifi, "Download on Wi-Fi only", "Mobile data stays untouched", s.wifiOnly) {
-            c.settings.update { copy(wifiOnly = it) }
-            // The waiting job carries the old rule, so queue it again.
-            scope.launch { if (c.db.downloads().waiting() > 0 && !s.downloadsPaused) c.downloads.start() }
-        },
-        Toggle(R.drawable.ic_notifications, "Look for new chapters", "A few times a day, with a notification", s.checkUpdates) {
-            if (it) ask()
-            c.settings.update { copy(checkUpdates = it) }
-            UpdateWorker.schedule(context, it)
-        },
-    )
-    val finding = listOf(
-        Toggle(R.drawable.ic_auto_awesome, "Extra details from AniList", "Scores, characters and recommendations. Sends the title's name", s.insights) {
-            c.settings.update { copy(insights = it) }
-        },
-        Toggle(R.drawable.ic_visibility_off, "Show adult titles", "Off hides adult sources and titles marked as such", s.showAdult) {
-            c.settings.update { copy(showAdult = it) }
-        },
-    )
-
-    Scaffold(
-        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
-        snackbarHost = { SnackbarHost(snackbar) },
-        topBar = { LargeFlexibleTopAppBar(title = { Text("Settings", style = LocalTextStyle.current.copy(fontWeight = FontWeight.ExtraBold)) }, scrollBehavior = scroll) },
-    ) { padding ->
-        Box(Modifier.fillMaxSize(), Alignment.TopCenter) {
-            LazyColumn(
-                modifier = Modifier.widthIn(max = 720.dp).fillMaxSize(),
-                contentPadding = PaddingValues(
-                    16.dp, padding.calculateTopPadding(), 16.dp, padding.calculateBottomPadding() + 32.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
-            ) {
-                item { SectionTitle("Look") }
-                item {
-                    Choice(
-                        ThemeMode.entries, s.theme, { c.settings.update { copy(theme = it) } }, { it.name },
-                        Modifier.padding(bottom = 12.dp),
-                    )
-                }
-                if (!s.dynamicColor || !supportsWallpaperColor) {
-                    item { Seeds(s.seed) { c.settings.update { copy(seed = it) } } }
-                }
-                toggles(look)
-
-                item { SectionTitle("Reader") }
-                itemsIndexed(ReaderMode.entries) { i, mode ->
-                    SegmentedListItem(
-                        selected = mode == s.readerMode,
-                        onClick = { c.settings.update { copy(readerMode = mode) } },
-                        shapes = ListItemDefaults.segmentedShapes(i, ReaderMode.entries.size),
-                        colors = rowColors(),
-                        supportingContent = if (mode == ReaderMode.Auto) {
-                            { Text("Long strip for webtoons, right to left for manga") }
-                        } else null,
-                        trailingContent = { if (mode == s.readerMode) Symbol(R.drawable.ic_check) },
-                    ) { Text(mode.label) }
-                }
-                item { Box(Modifier.size(12.dp)) }
-                toggles(reading)
-
-                item { SectionTitle("Sources") }
-                rows(
-                    Row(R.drawable.ic_translate, "Choose sources", if (enabled < 0) "" else "$enabled on") { go(SourcesKey) },
-                )
-                item { Box(Modifier.size(12.dp)) }
-                toggles(finding)
-
-                item { SectionTitle("Images on slow connections") }
-                itemsIndexed(Quality.entries) { i, quality ->
-                    SegmentedListItem(
-                        selected = quality == s.quality,
-                        onClick = { c.settings.update { copy(quality = quality) } },
-                        shapes = ListItemDefaults.segmentedShapes(i, Quality.entries.size),
-                        colors = rowColors(),
-                        supportingContent = { Text(quality.hint) },
-                        trailingContent = { if (quality == s.quality) Symbol(R.drawable.ic_check) },
-                    ) { Text(quality.label) }
-                }
-                item {
+    return listOf(
+        SettingsDef("look", "Look", "Theme, colours, text", R.drawable.ic_palette, listOf(
+            Group("Theme", buildList {
+                add(choice("Theme", s.theme, { it.name }) { v -> set { copy(theme = v) } })
+                if (supportsWallpaperColor) add(Item.Toggle("Wallpaper colours", "Material You palette from your home screen", R.drawable.ic_wallpaper, s.dynamicColor) { v -> set { copy(dynamicColor = v) } })
+                if (!s.dynamicColor || !supportsWallpaperColor) add(Item.Custom("Accent colour") { Seeds(s.seed) { v -> set { copy(seed = v) } } })
+                add(Item.Toggle("Colours from covers", "Each title tints its own pages", R.drawable.ic_palette, s.coverColors) { v -> set { copy(coverColors = v) } })
+                add(Item.Toggle("Pure black", "Saves power on OLED screens in dark theme", R.drawable.ic_contrast, s.pureBlack) { v -> set { copy(pureBlack = v) } })
+            }),
+            Group("Lists", listOf(
+                choice("View", s.libraryView, { it.label }) { v -> set { copy(libraryView = v) } },
+                Item.Amount("Tiles per row", s.columns.toFloat(), 0f..8f, 7, if (s.columns == 0) "As many as fit" else "${s.columns}") { v -> set { copy(columns = v.roundToInt()) } },
+                Item.Toggle("Start with novels", "Home opens on novels", R.drawable.ic_text_fields, s.homeNovels) { v -> set { copy(homeNovels = v) } },
+            )),
+        )),
+        SettingsDef("library", "Library and chapters", "Checks, badges, swipes", R.drawable.ic_collections_bookmark, listOf(
+            Group("New chapters", listOf(
+                Item.Toggle("Look for new chapters", "In the background, with a notification", R.drawable.ic_notifications, s.checkUpdates) { v -> if (v) ask(); set { copy(checkUpdates = v) }; UpdateWorker.schedule(context, c.settings.state.value) },
+                Item.Choice("How often", Hours.map { if (it < 24) "Every $it hours" else if (it == 24) "Once a day" else "Every ${it / 24} days" }, Hours.indexOf(s.checkEveryHours).coerceAtLeast(0), R.drawable.ic_schedule) { i -> set { copy(checkEveryHours = Hours[i]) }; UpdateWorker.schedule(context, c.settings.state.value) },
+                Item.Toggle("Only on Wi-Fi", null, R.drawable.ic_wifi, s.checkOnWifi) { v -> set { copy(checkOnWifi = v) }; UpdateWorker.schedule(context, c.settings.state.value) },
+                Item.Toggle("Skip completed titles", null, R.drawable.ic_check, s.skipFinished) { v -> set { copy(skipFinished = v) } },
+                Item.Toggle("Skip titles you have not started", null, R.drawable.ic_play_arrow, s.skipUnstarted) { v -> set { copy(skipUnstarted = v) } },
+                Item.Action("Check everything now", "Shelves can be left out under Shelves", R.drawable.ic_refresh) { attempt { val n = c.library.refreshLibrary {}; if (n == 0) "Everything is up to date" else "$n titles could not be checked" } },
+            )),
+            Group("Chapters", listOf(
+                choice("Swipe right", s.swipeRight, { it.label }, R.drawable.ic_arrow_forward) { v -> set { copy(swipeRight = v) } },
+                choice("Swipe left", s.swipeLeft, { it.label }, R.drawable.ic_arrow_back) { v -> set { copy(swipeLeft = v) } },
+            )),
+            Group("On the covers", listOf(
+                Item.Toggle("Unread chapters", null, null, s.badgeUnread) { v -> set { copy(badgeUnread = v) } },
+                Item.Toggle("Saved chapters", null, null, s.badgeSaved) { v -> set { copy(badgeSaved = v) } },
+                Item.Toggle("Source", null, null, s.badgeSource) { v -> set { copy(badgeSource = v) } },
+                Item.Toggle("Shelf tabs", null, null, s.showCategoryTabs) { v -> set { copy(showCategoryTabs = v) } },
+            )),
+        )),
+        SettingsDef("reader", "Manga reader", "Mode, taps, page turning", R.drawable.ic_auto_stories, listOf(
+            Group("Reading", listOf(
+                choice("Default mode", s.readerMode, { it.label }, R.drawable.ic_auto_stories) { v -> set { copy(readerMode = v) } },
+                choice("Page turn", s.pageTurn, { it.label }, R.drawable.ic_menu_book) { v -> set { copy(pageTurn = v) } },
+                choice("Tap zones", s.tapZones, { it.label }, R.drawable.ic_touch_app, { it.hint }) { v -> set { copy(tapZones = v) } },
+                Item.Toggle("Swap tap sides", null, R.drawable.ic_swap_horiz, s.invertTaps) { v -> set { copy(invertTaps = v) } },
+                Item.Toggle("Volume keys turn pages", null, R.drawable.ic_skip_next, s.volumeKeys) { v -> set { copy(volumeKeys = v) } },
+                Item.Toggle("Skip chapters you have read", "When going on to the next one", R.drawable.ic_done_all, s.skipRead) { v -> set { copy(skipRead = v) } },
+            )),
+            Group("Pages", listOf(
+                choice("Background", s.background, { it.label }, R.drawable.ic_contrast) { v -> set { copy(background = v) } },
+                choice("Rotation", s.turn, { it.label }, R.drawable.ic_screen_rotation) { v -> set { copy(turn = v) } },
+                Item.Toggle("Crop borders", "Cuts away empty margins", R.drawable.ic_crop, s.cropBorders) { v -> set { copy(cropBorders = v) } },
+                Item.Toggle("Split wide pages", "Shows a double page as two", R.drawable.ic_auto_stories, s.splitWide) { v -> set { copy(splitWide = v) } },
+                Item.Toggle("Two pages side by side", "On wide windows, in page-by-page modes", R.drawable.ic_view_day, s.twoPages) { v -> set { copy(twoPages = v) } },
+                Item.Amount("Side margins of a long strip", s.sidePadding.toFloat(), 0f..25f, 4, "${s.sidePadding} %") { v -> set { copy(sidePadding = v.roundToInt()) } },
+                Item.Toggle("Gaps in a long strip", null, R.drawable.ic_view_day, s.stripGaps) { v -> set { copy(stripGaps = v) } },
+                Item.Toggle("Page number", null, R.drawable.ic_info, s.pageNumber) { v -> set { copy(pageNumber = v) } },
+                Item.Toggle("Keep screen on", null, R.drawable.ic_screen_lock_portrait, s.keepScreenOn) { v -> set { copy(keepScreenOn = v) } },
+            )),
+        )),
+        SettingsDef("novel", "Novel reader", "Text, paper, narration", R.drawable.ic_text_fields, listOf(
+            Group("Text", listOf(
+                Item.Amount("Size", s.novelSize.toFloat(), 12f..34f, 21, "${s.novelSize}") { v -> set { copy(novelSize = v.roundToInt()) } },
+                Item.Amount("Line spacing", s.novelSpacing, 1.1f..2.4f, 12, "%.1f".format(s.novelSpacing)) { v -> set { copy(novelSpacing = v) } },
+                Item.Amount("Margins", s.novelMargin.toFloat(), 0f..64f, 15, "${s.novelMargin}") { v -> set { copy(novelMargin = v.roundToInt()) } },
+                choice("Font", s.novelFont, { it.label }) { v -> set { copy(novelFont = v) } },
+                choice("Paper", s.novelPaper, { it.label }) { v -> set { copy(novelPaper = v) } },
+                Item.Toggle("Justify", null, null, s.novelJustify) { v -> set { copy(novelJustify = v) } },
+                Item.Toggle("Indent paragraphs", null, null, s.novelIndent) { v -> set { copy(novelIndent = v) } },
+            )),
+            Group("Narration", listOf(
+                Item.Amount("Speed", s.voiceRate, 0.5f..3f, 24, "%.1f×".format(s.voiceRate)) { v -> set { copy(voiceRate = v) } },
+                Item.Amount("Pitch", s.voicePitch, 0.5f..2f, 14, "%.1f".format(s.voicePitch)) { v -> set { copy(voicePitch = v) } },
+            )),
+            Group("Translation", listOf(
+                Item.Choice("Service", Translators.map { it.name }, Translators.indexOfFirst { it.id == s.translator }.coerceAtLeast(0), R.drawable.ic_translate, Translators.map { it.hint }) { i -> set { copy(translator = Translators[i].id) } },
+                Item.Choice("Translate to", Languages.map { languageName(it) }, Languages.indexOf(s.translateTo).coerceAtLeast(0), R.drawable.ic_language) { i -> set { copy(translateTo = Languages[i]) } },
+                Item.Custom("Translation service details") { TranslatorDetails() },
+            )),
+        )),
+        SettingsDef("downloads", "Downloads and images", "Wi-Fi, automatic, data saver", R.drawable.ic_download, listOf(
+            Group("Downloads", listOf(
+                Item.Toggle("Download on Wi-Fi only", "Mobile data stays untouched", R.drawable.ic_wifi, s.wifiOnly) { v ->
+                    set { copy(wifiOnly = v) }
+                    // The waiting job carries the old rule, so queue it again.
+                    c.scope.launch { if (c.db.downloads().waiting() > 0 && !c.settings.state.value.downloadsPaused) c.downloads.start() }
+                },
+                Item.Toggle("Save new chapters", "When a check finds them, for titles in your library", R.drawable.ic_download, s.downloadNew) { v -> set { copy(downloadNew = v) } },
+                Item.Choice("Save ahead while reading", listOf("Off", "Next chapter", "Next 3", "Next 5", "Next 10"), Ahead.indexOf(s.downloadAhead).coerceAtLeast(0), R.drawable.ic_fast_forward) { i -> set { copy(downloadAhead = Ahead[i]) } },
+                Item.Toggle("Delete after reading", "Bookmarked chapters stay", R.drawable.ic_delete, s.deleteAfterRead) { v -> set { copy(deleteAfterRead = v) } },
+                Item.Action("Downloads", if (sizes.second < 0) "Measuring" else Formatter.formatShortFileSize(context, sizes.second), R.drawable.ic_folder) { go.to(DownloadsKey) },
+            )),
+            Group("Images on slow connections", listOf(
+                choice("Image size", s.quality, { it.label }, R.drawable.ic_data_saver, { it.hint }) { v -> set { copy(quality = v) } },
+                Item.Custom("About smaller images") {
                     Text(
                         "Smaller images are made by wsrv.nl, a free image service. It sees the address of each page it shrinks, but not who you are beyond your IP address.",
                         Modifier.padding(8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                },
+                Item.Action("Clear cached images", if (sizes.first < 0) "Measuring" else Formatter.formatShortFileSize(context, sizes.first), R.drawable.ic_storage) {
+                    attempt { withContext(Dispatchers.IO) { c.diskCache.clear(); c.imageLoader.memoryCache?.clear() }; sizes = 0L to sizes.second; "Cleared" }
+                },
+            )),
+        )),
+        SettingsDef("sources", "Sources and extensions", "Languages, adult titles, stores", R.drawable.ic_extension, listOf(
+            Group("Sources", listOf(
+                Item.Action("Choose sources", "Hundreds, in many languages", R.drawable.ic_translate) { go.to(SourcesKey) },
+                Item.Action("Extension stores", "Where extensions come from", R.drawable.ic_hub) { go.to(StoresKey) },
+                Item.Toggle("Show adult titles", "Off hides adult sources and titles marked as such", R.drawable.ic_visibility_off, s.showAdult) { v -> set { copy(showAdult = v) } },
+                Item.Toggle("Extra details from AniList", "Scores, characters and recommendations. Sends the title's name", R.drawable.ic_auto_awesome, s.insights) { v -> set { copy(insights = v) } },
+            )),
+            Group("Extensions", listOf(
+                Item.Toggle("Install as separate apps", "Other readers can use them too, but Android asks each time", R.drawable.ic_extension, s.systemInstall) { v -> set { copy(systemInstall = v) } },
+                Item.Action("Forget trusted extensions", "Those not vouched for by a store need your trust again", R.drawable.ic_verified) { clear = "Extensions you trusted by hand stop working until you trust them again." to { c.extensions.forgetTrust() } },
+            )),
+        )),
+        SettingsDef("tracking", "Tracking", "Keep other services up to date", R.drawable.ic_sync, listOf(
+            Group("Services", listOf(
+                Item.Action("Accounts", "Connect AniList, MyAnimeList, Kitsu and more", R.drawable.ic_account_circle) { go.to(TrackersKey) },
+                Item.Toggle("Update progress after reading", null, R.drawable.ic_done_all, s.trackOnRead) { v -> set { copy(trackOnRead = v) } },
+                Item.Toggle("Offer tracking for new titles", "When you save something to your library", R.drawable.ic_add, s.trackOnAdd) { v -> set { copy(trackOnAdd = v) } },
+            )),
+        )),
+        SettingsDef("privacy", "Privacy and security", "App lock, incognito", R.drawable.ic_lock, listOf(
+            Group("Lock", buildList {
+                add(Item.Toggle("Lock Komanoki", if (canLock(context)) "Fingerprint, face or screen lock" else "Set a screen lock in Android first", R.drawable.ic_fingerprint, s.appLock, canLock(context)) { v -> set { copy(appLock = v) } })
+                add(Item.Choice("Lock again", Delays.map { when (it) { 0 -> "Right away"; 1 -> "After a minute"; else -> "After $it minutes" } }, Delays.indexOf(s.lockAfterMinutes).coerceAtLeast(0), R.drawable.ic_schedule) { i -> set { copy(lockAfterMinutes = Delays[i]) } })
+                add(Item.Toggle("Hide in recent apps", "Also blocks screenshots", R.drawable.ic_visibility_off, s.hideInRecents) { v -> set { copy(hideInRecents = v) } })
+                add(Item.Toggle("Discreet notifications", "No titles in notifications", R.drawable.ic_notifications, s.quietNotifications) { v -> set { copy(quietNotifications = v) } })
+            }),
+            Group("Traces", listOf(
+                Item.Toggle("Incognito", "Keep nothing about what you read from now on", R.drawable.ic_visibility_off, s.incognito) { v -> set { copy(incognito = v) } },
+                Item.Action("Clear history", "Your place in every title is forgotten", R.drawable.ic_delete_sweep) { clear = "Your place in every title is forgotten. Read marks stay." to { c.scope.launch { c.db.manga().forgetAll() } } },
+                Item.Action("Sign out of all websites", "Deletes cookies", R.drawable.ic_public) { CookieManager.getInstance().removeAllCookies(null); say("Cookies deleted") },
+            )),
+        )),
+        SettingsDef("network", "Network", "Secure DNS, browser identity", R.drawable.ic_dns, listOf(
+            Group("Connection", listOf(
+                Item.Choice("Secure DNS", Dns.map { it.first }, Dns.indexOfFirst { it.second == s.dns }.coerceAtLeast(0), R.drawable.ic_dns) { i ->
+                    set { copy(dns = Dns[i].second) }
+                    context.getSharedPreferences("network", Context.MODE_PRIVATE).edit { putInt("doh_provider", Dns[i].second) }
+                    say("Takes effect when Komanoki starts again")
+                },
+                Item.Custom("Browser identity") {
+                    var open by remember { mutableStateOf(false) }
+                    Line("Browser identity", body = s.userAgent.ifEmpty { "Standard" }, icon = R.drawable.ic_language) { open = true }
+                    if (open) Ask("Browser identity", "User agent", s.userAgent.ifEmpty { c.network.defaultUserAgentProvider() }, close = { open = false }) { v ->
+                        set { copy(userAgent = v) }
+                        context.getSharedPreferences("network", Context.MODE_PRIVATE).edit { putString("user_agent", v) }
+                        say("Takes effect when Komanoki starts again")
+                    }
+                },
+            )),
+        )),
+        SettingsDef("data", "Backup and sync", "One file, or a folder of yours", R.drawable.ic_cloud_sync, listOf(
+            Group("Backup", listOf(
+                Item.Action("Back up", "Library, shelves, history, trackers, sources and settings", R.drawable.ic_save) { save.launch("komanoki-${LocalDate.now()}.json") },
+                Item.Action("Restore", "Adds to what is here. Also reads Tachiyomi and Mihon backups", R.drawable.ic_upload_file) { restore.launch(arrayOf("*/*")) },
+            )),
+            Group("Sync between devices", buildList {
+                if (s.syncFolder.isEmpty()) add(Item.Action("Choose a folder", "Pick one that Drive, Nextcloud, Syncthing or similar keeps in sync. Your devices meet there; no Komanoki account needed", R.drawable.ic_cloud_sync) { folder.launch(null) })
+                else {
+                    add(Item.Action("Sync now", if (s.syncedAt == 0L) "Not yet" else "Last ${DateUtils.getRelativeTimeSpanString(s.syncedAt)}", R.drawable.ic_sync) { attempt { c.sync.run() } })
+                    add(Item.Action("Stop syncing", Uri.decode(s.syncFolder).substringAfterLast(':').ifEmpty { "Chosen folder" }, R.drawable.ic_close) { set { copy(syncFolder = "") }; SyncWorker.schedule(context, false) })
                 }
-                toggles(network)
+            }),
+            Group("Library list", listOf(
+                Item.Custom("Import from a list") { ImportList(say) },
+            )),
+            Group("Cleaning up", listOf(
+                Item.Action("Forget titles outside your library", "Removes leftovers of browsing", R.drawable.ic_delete_sweep) { attempt { c.db.manga().prune(Long.MAX_VALUE); "Done" } },
+            )),
+        )),
+        SettingsDef("app", "Komanoki", "Updates, language, reports", R.drawable.ic_info, listOf(
+            Group("The app", listOf(
+                Item.Toggle("Look for app updates", "Once a day, from GitHub", R.drawable.ic_update, s.appUpdates) { v -> set { copy(appUpdates = v) } },
+                Item.Action("Check now", "Version ${BuildConfig.VERSION_NAME}", R.drawable.ic_refresh) { go.to(UpdateKey) },
+                Item.Action("Welcome tour", null, R.drawable.ic_school) { set { copy(welcomed = false) } },
+                Item.Action("Share a problem report", "What went wrong lately, without your library", R.drawable.ic_build) { Reports.share(context) },
+                Item.Action("About", null, R.drawable.ic_info) { go.to(AboutKey) },
+            )),
+        )),
+    )
+}
 
-                item { SectionTitle("Your data") }
-                rows(
-                    Row(R.drawable.ic_download, "Downloads", "Queue and saved chapters") { go(DownloadsKey) },
-                    Row(R.drawable.ic_local_library, "Reading stats", "Pages, time and streak") { go(StatsKey) },
-                    Row(R.drawable.ic_save, "Back up", "Library, history and sources in one file") { save.launch("komanoki-${LocalDate.now()}.json") },
-                    Row(R.drawable.ic_upload_file, "Restore", "Adds to what is already here") { restore.launch(arrayOf("application/json", "application/octet-stream")) },
-                )
-                item { SectionTitle("Storage") }
-                item {
-                    SegmentedListItem(
-                        onClick = {
-                            scope.launch {
-                                withContext(Dispatchers.IO) {
-                                    c.diskCache.clear()
-                                    c.imageLoader.memoryCache?.clear()
-                                }
-                                cacheSize = 0
-                            }
-                        },
-                        shapes = ListItemDefaults.segmentedShapes(0, 1),
-                        colors = rowColors(),
-                        leadingContent = { Symbol(R.drawable.ic_storage) },
-                        supportingContent = {
-                            Text(if (cacheSize < 0) "Measuring" else Formatter.formatShortFileSize(context, cacheSize))
-                        },
-                    ) { Text("Clear cached images") }
-                }
-                item { Box(Modifier.size(12.dp)) }
-                rows(Row(R.drawable.ic_auto_stories, "About Komanoki", "Version ${BuildConfig.VERSION_NAME}") { go(AboutKey) })
+private val Hours = listOf(3, 6, 8, 12, 24, 48, 168)
+private val Ahead = listOf(0, 1, 3, 5, 10)
+private val Delays = listOf(0, 1, 5, 15, 60)
+private val Languages = listOf("en", "es", "fr", "de", "pt", "it", "id", "vi", "tr", "ru", "ar", "hi", "ne", "ja", "ko", "zh", "th", "pl", "uk")
+private val Dns = listOf(
+    "System" to -1, "Cloudflare" to 1, "Google" to 2, "AdGuard" to 3, "Quad9" to 4, "AliDNS" to 5, "DNSPod" to 6, "360" to 7, "Quad 101" to 8, "Mullvad" to 9, "Control D" to 10, "Njalla" to 11, "Shecan" to 12,
+)
+
+@Composable
+fun SettingsScreen(go: Go) {
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val pages = rememberPages(go) { scope.launch { snackbar.showSnackbar(it) } }
+    var find by rememberSaveable { mutableStateOf("") }
+    SubPage("Settings", go.back, snackbar = snackbar) {
+        item(key = "find") { SearchField(find, { find = it }, "Find a setting", Modifier.padding(bottom = 12.dp)) }
+        val text = find.trim()
+        if (text.length < 2) itemsIndexed(pages, key = { _, p -> p.id }) { i, p -> Line(p.title, i, pages.size, p.icon, p.body) { go.to(SettingsPageKey(p.id)) } }
+        else {
+            val hits = pages.flatMap { p -> p.groups.flatMap { g -> g.items.map { Triple(p, g, it) } } }.filter { (_, g, it) -> it.title.contains(text, true) || it.body?.contains(text, true) == true || g.title.contains(text, true) }
+            hits.groupBy { it.first }.forEach { (p, list) ->
+                item(key = "t${p.id}") { SectionTitle(p.title) }
+                itemsIndexed(list, key = { i, _ -> "${p.id}$i" }) { i, hit -> Draw(hit.third, i, list.size) }
             }
+            if (hits.isEmpty()) item { Message(R.drawable.ic_search, "No such setting", "Try another word.") }
         }
     }
 }
 
-private class Row(val icon: Int, val title: String, val body: String, val onClick: () -> Unit)
-
-private fun LazyListScope.rows(vararg items: Row) = itemsIndexed(items.asList()) { i, row ->
-    SegmentedListItem(
-        onClick = row.onClick, shapes = ListItemDefaults.segmentedShapes(i, items.size), colors = rowColors(),
-        leadingContent = { Symbol(row.icon) }, supportingContent = { Text(row.body) },
-    ) { Text(row.title) }
+@Composable
+fun SettingsPage(id: String, go: Go) {
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val page = rememberPages(go) { scope.launch { snackbar.showSnackbar(it) } }.first { it.id == id }
+    SubPage(page.title, go.back, snackbar = snackbar) {
+        page.groups.forEach { g ->
+            item(key = "g${g.title}") { SectionTitle(g.title) }
+            itemsIndexed(g.items, key = { _, it -> "${g.title}/${it.title}" }) { i, it -> Draw(it, i, g.items.size) }
+        }
+    }
 }
 
-private fun LazyListScope.toggles(items: List<Toggle>) = itemsIndexed(items) { i, t ->
-    SegmentedListItem(
-        checked = t.checked,
-        onCheckedChange = t.set,
-        shapes = ListItemDefaults.segmentedShapes(i, items.size),
-        colors = rowColors(tintSelected = false),
-        leadingContent = { Symbol(t.icon) },
-        supportingContent = { Text(t.body) },
-        trailingContent = { Switch(t.checked, null) },
-    ) { Text(t.title) }
+@Composable
+private fun Draw(item: Item, i: Int, n: Int) {
+    when (item) {
+        is Item.Toggle -> SwitchLine(item.title, item.on, i, n, item.icon, item.body, item.enabled, item.set)
+        is Item.Action -> Line(item.title, i, n, item.icon, item.body, enabled = item.enabled, onClick = item.run)
+        is Item.Custom -> item.draw()
+        is Item.Choice -> {
+            var open by remember { mutableStateOf(false) }
+            Line(item.title, i, n, item.icon, item.options.getOrNull(item.chosen)) { open = true }
+            if (open) Pick(item.title, item.options.mapIndexed { k, o -> item.hints?.let { "$o\n${it[k]}" } ?: o }, setOf(item.chosen), false, { open = false }) { it.firstOrNull()?.let(item.set) }
+        }
+        is Item.Amount -> Surface(shape = if (n == 1) MaterialTheme.shapes.large else MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainer) {
+            Column(Modifier.padding(16.dp, 12.dp)) {
+                Row { Text(item.title, Modifier.weight(1f)); Text(item.label, color = MaterialTheme.colorScheme.primary) }
+                // The slider keeps its own value while dragging; storing on every pixel would stutter.
+                var now by remember(item.value) { mutableFloatStateOf(item.value) }
+                Slider(now, { now = it }, Modifier.semantics { contentDescription = item.title }, valueRange = item.range, steps = item.steps, onValueChangeFinished = { item.set(now) })
+            }
+        }
+    }
 }
 
 /** The chosen seed turns from a circle into a cookie, so selection does not rely on colour alone. */
 @Composable
 private fun Seeds(selected: Int, onSelect: (Int) -> Unit) {
-    FlowRow(
-        Modifier.padding(bottom = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    FlowRow(Modifier.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SeedChoices.forEachIndexed { i, seed ->
             val on = seed == selected
             Box(
-                Modifier
-                    .size(52.dp)
-                    .clip((if (on) MaterialShapes.Cookie9Sided else MaterialShapes.Circle).toShape())
-                    .background(Color(seed))
-                    .selectable(on, role = Role.RadioButton) { onSelect(seed) }
-                    .semantics { contentDescription = "Accent color ${i + 1}" },
+                Modifier.size(52.dp).clip((if (on) MaterialShapes.Cookie9Sided else MaterialShapes.Circle).toShape()).background(Color(seed))
+                    .selectable(on, role = Role.RadioButton) { onSelect(seed) }.semantics { contentDescription = "Accent colour ${i + 1}" },
                 contentAlignment = Alignment.Center,
-            ) {
-                if (on) androidx.compose.material3.Icon(
-                    androidx.compose.ui.res.painterResource(R.drawable.ic_check), null, tint = Color.White,
-                )
-            }
+            ) { if (on) Icon(painterResource(R.drawable.ic_check), null, tint = Color.White) }
         }
     }
 }

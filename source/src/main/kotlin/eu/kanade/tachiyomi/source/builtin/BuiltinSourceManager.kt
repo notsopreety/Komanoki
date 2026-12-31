@@ -12,6 +12,17 @@ import eu.kanade.tachiyomi.source.builtin.mangadex.MangaDexSource
 import eu.kanade.tachiyomi.source.builtin.mangakakalot.MangakakalotSource
 import eu.kanade.tachiyomi.source.builtin.manhuaplus.ManhuaPlusSource
 import eu.kanade.tachiyomi.source.builtin.webtoon.WebtoonsSource
+import eu.kanade.tachiyomi.source.builtin.novel.FreeWebNovelSource
+import eu.kanade.tachiyomi.source.builtin.novel.NovelFireSource
+import eu.kanade.tachiyomi.source.builtin.novel.NovelBuddySource
+import eu.kanade.tachiyomi.source.builtin.novel.WuxiaBoxSource
+import eu.kanade.tachiyomi.source.builtin.novel.WuxiaClickSource
+import eu.kanade.tachiyomi.source.builtin.novel.NovelCoolSource
+import eu.kanade.tachiyomi.source.builtin.novel.BakaTsukiSource
+import eu.kanade.tachiyomi.source.builtin.novel.MvlEmpyrSource
+import eu.kanade.tachiyomi.source.builtin.novel.NovelBinSource
+import eu.kanade.tachiyomi.source.builtin.novel.WuxiaWorldSource
+import eu.kanade.tachiyomi.source.builtin.novel.LightNovelWorldSource
 import eu.kanade.tachiyomi.source.builtin.weebcentral.WeebCentralSource
 import eu.kanade.tachiyomi.source.builtin.model.BuiltinEngineType
 import eu.kanade.tachiyomi.source.builtin.model.BuiltinSourceRecord
@@ -169,12 +180,35 @@ class BuiltinSourceManager(
             engineType = BuiltinEngineType.WEBTOONS,
             isDefaultEnabled = true,
         ),
+        novel(80030001L, "FreeWebNovel", "https://freewebnovel.com"),
+        novel(80030002L, "NovelFire", "https://novelfire.net"),
+        novel(80030003L, "NovelBuddy", "https://novelbuddy.com"),
+        novel(80030004L, "Wuxia Box", "https://www.wuxiabox.com"),
+        novel(80030005L, "WuxiaClick", "https://wuxia.click"),
+        novel(80030006L, "NovelCool", "https://novelcool.com"),
+        novel(80030007L, "Baka-Tsuki", "https://www.baka-tsuki.org"),
+        novel(80030008L, "MVLEMPYR", "https://www.mvlempyr.io"),
+        novel(80030009L, "Novel Bin", "https://novelbin.com"),
+        novel(80030010L, "Wuxiaworld", "https://wuxiaworld.site"),
+        novel(80030012L, "NovelFull", "https://novelfull.net"),
     )
 
-    init {
-        scope.launch {
-            loadSources()
-        }
+    private fun novel(id: Long, name: String, baseUrl: String) =
+        BuiltinSourceRecord(id, name, baseUrl, engineType = BuiltinEngineType.NOVEL)
+
+    private fun createNovel(record: BuiltinSourceRecord): CatalogueSource? = when (record.id) {
+        80030001L -> FreeWebNovelSource(record.id, record.baseUrl)
+        80030002L -> NovelFireSource(record.id, record.baseUrl)
+        80030003L -> NovelBuddySource(record.id, record.baseUrl)
+        80030004L -> WuxiaBoxSource(record.id, record.baseUrl)
+        80030005L -> WuxiaClickSource(record.id, record.baseUrl)
+        80030006L -> NovelCoolSource(record.id, record.baseUrl)
+        80030007L -> BakaTsukiSource(record.id, record.baseUrl)
+        80030008L -> MvlEmpyrSource(record.id, record.baseUrl)
+        80030009L -> NovelBinSource(record.id, record.baseUrl)
+        80030010L -> WuxiaWorldSource(record.id, record.baseUrl)
+        80030012L -> LightNovelWorldSource(record.id, record.baseUrl)
+        else -> null
     }
 
     fun loadSources() {
@@ -216,6 +250,7 @@ class BuiltinSourceManager(
                 )
                 BuiltinEngineType.MANHUAPLUS -> ManhuaPlusSource(id = record.id, baseUrl = record.baseUrl, lang = record.lang)
                 BuiltinEngineType.COMICK -> ComickSource(id = record.id, baseUrl = record.baseUrl, lang = record.lang)
+                BuiltinEngineType.NOVEL -> createNovel(record)
                 BuiltinEngineType.WEBTOONS -> WebtoonsSource(id = record.id, baseUrl = record.baseUrl, lang = record.lang)
             }
         } catch (e: Exception) {
@@ -319,6 +354,17 @@ class BuiltinSourceManager(
                 80010013L -> R.drawable.source_manhuaplus
                 80010014L -> R.drawable.source_comick
                 80010015L -> R.drawable.source_webtoons
+                80030001L -> R.drawable.source_freewebnovel
+                80030002L -> R.drawable.source_novelfire
+                80030003L -> R.drawable.source_novelbuddy
+                80030004L -> R.drawable.source_wuxiabox
+                80030005L -> R.drawable.source_wuxiaclick
+                80030006L -> R.drawable.source_novelcool
+                80030007L -> R.drawable.source_bakatsuki
+                80030008L -> R.drawable.source_mvlempyr
+                80030009L -> R.drawable.source_novelbin
+                80030010L -> R.drawable.source_wuxiaworld
+                80030012L -> R.drawable.source_lightnovelworld
                 else -> when (sourceName?.lowercase()?.trim()) {
                     "mangadex" -> R.drawable.source_mangadex
                     "mangakakalot" -> R.drawable.source_mangakakalot

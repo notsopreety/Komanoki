@@ -1,15 +1,28 @@
 package app.komanoki.data
 
 import android.content.SharedPreferences
+import android.net.Network
 import androidx.core.content.edit
+import app.komanoki.App
+import app.komanoki.extension.Extensions
+import app.komanoki.novel.Translation
+import app.komanoki.track.Trackers
+import app.komanoki.ui.Locked
+import app.komanoki.ui.components.Page
+import app.komanoki.ui.reader.LongStrip
+import java.time.Instant
+import java.util.Date
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
 
 enum class ThemeMode { System, Light, Dark }
 
 enum class ReaderMode(val label: String) {
-    Auto("Auto"), LongStrip("Long strip"), LeftToRight("Left to right"), RightToLeft("Right to left"),
+    Auto("Auto"), LongStrip("Long strip"), Vertical("Page by page, down"), LeftToRight("Left to right"), RightToLeft("Right to left"),
 }
 
 /** The smaller copies come from the wsrv.nl image service, so anything but [Original] is opt-in. */
@@ -22,9 +35,37 @@ enum class Quality(val label: String, val hint: String) {
 enum class PageTint(val label: String) { None("None"), Warm("Warm"), Grey("Grey"), Invert("Invert") }
 
 enum class LibrarySort(val label: String) {
-    Recent("Recently read"), Updated("Latest chapter"), Unread("Most unread"), Title("Title"), Added("Date added"),
+    Recent("Recently read"), Updated("Latest chapter"), Unread("Most unread"), Title("Title"), Added("Date added"), Chapters("Most chapters"), Random("Shuffle"),
 }
 
+enum class LibraryView(val label: String) { Comfortable("Comfortable"), Compact("Compact"), Covers("Covers only"), List("List") }
+
+enum class SwipeAction(val label: String) { None("Nothing"), Read("Mark read"), Bookmark("Bookmark"), Download("Download") }
+
+/** Where a tap turns the page. */
+enum class TapZones(val label: String, val hint: String) {
+    Sides("Sides", "Left and right edges"),
+    LShape("L-shaped", "Top and left go back, bottom and right go on"),
+    Kindle("One-handed", "Almost everywhere goes on"),
+    Edges("Edges", "Both sides go on, the bottom middle goes back"),
+    Off("Off", "Taps only show the controls"),
+}
+
+enum class PageTurn(val label: String) { Slide("Slide"), Curl("Paper"), Fade("Fade"), None("Instant") }
+
+enum class PageBackground(val label: String) { Theme("Theme"), Black("Black"), Grey("Grey"), White("White") }
+
+enum class Turn(val label: String) { Free("Free"), Portrait("Portrait"), Landscape("Landscape"), LockedPortrait("Locked portrait"), LockedLandscape("Locked landscape") }
+
+enum class NovelFont(val label: String) { App("Default"), Serif("Serif"), Sans("Sans"), Mono("Mono"), Own("Your font") }
+
+enum class NovelPaper(val label: String, val back: Int, val ink: Int) {
+    Theme("Theme", 0, 0), White("White", 0xFFFFFFFF.toInt(), 0xFF1B1B1B.toInt()), Sepia("Sepia", 0xFFF4ECD8.toInt(), 0xFF4A3B28.toInt()),
+    Mint("Mint", 0xFFDDEBDA.toInt(), 0xFF24382A.toInt()), Night("Night", 0xFF1A1C22.toInt(), 0xFFC6C9D2.toInt()), Black("Black", 0xFF000000.toInt(), 0xFFB8B8B8.toInt()),
+}
+
+/** Everything the user can choose. Stored as one JSON value, so a new field only needs a default. */
+@Serializable
 data class AppSettings(
     val theme: ThemeMode = ThemeMode.System,
     val dynamicColor: Boolean = true,
@@ -46,6 +87,82 @@ data class AppSettings(
     val dim: Float = 0f,
     val tint: PageTint = PageTint.None,
     val scrollSpeed: Float = 0.35f,
+
+    // Look
+    val palette: String = "seed",
+    val language: String = "",
+    // Home and library
+    val homeNovels: Boolean = false,
+    val libraryView: LibraryView = LibraryView.Comfortable,
+    /** Tiles per row; 0 fits them to the window. */
+    val columns: Int = 0,
+    val badgeUnread: Boolean = true,
+    val badgeSaved: Boolean = false,
+    val badgeSource: Boolean = false,
+    val showCategoryTabs: Boolean = true,
+    // New chapters
+    val checkEveryHours: Int = 8,
+    val checkOnWifi: Boolean = false,
+    val skipFinished: Boolean = true,
+    val skipUnstarted: Boolean = false,
+    val downloadNew: Boolean = false,
+    val downloadAhead: Int = 0,
+    val deleteAfterRead: Boolean = false,
+    // Chapters
+    val swipeRight: SwipeAction = SwipeAction.Read,
+    val swipeLeft: SwipeAction = SwipeAction.Download,
+    // Reader
+    val tapZones: TapZones = TapZones.Sides,
+    val invertTaps: Boolean = false,
+    val volumeKeys: Boolean = true,
+    val pageTurn: PageTurn = PageTurn.Slide,
+    val background: PageBackground = PageBackground.Theme,
+    val turn: Turn = Turn.Free,
+    val cropBorders: Boolean = false,
+    /** Share of the width left empty on both sides of a long strip, in percent. */
+    val sidePadding: Int = 0,
+    val splitWide: Boolean = false,
+    val pageNumber: Boolean = true,
+    val stripGaps: Boolean = false,
+    val skipRead: Boolean = false,
+    // Novels
+    val novelSize: Int = 18,
+    val novelSpacing: Float = 1.6f,
+    val novelMargin: Int = 20,
+    val novelIndent: Boolean = false,
+    val novelJustify: Boolean = false,
+    val novelFont: NovelFont = NovelFont.App,
+    val novelPaper: NovelPaper = NovelPaper.Theme,
+    val voiceRate: Float = 1f,
+    val voicePitch: Float = 1f,
+    val voice: String = "",
+    // Extensions
+    val systemInstall: Boolean = false,
+    // Privacy
+    val appLock: Boolean = false,
+    val lockAfterMinutes: Int = 0,
+    val hideInRecents: Boolean = false,
+    val quietNotifications: Boolean = false,
+    // Network
+    val dns: Int = -1,
+    val userAgent: String = "",
+    // The app itself
+    val appUpdates: Boolean = true,
+    val updateCheckedAt: Long = 0,
+    val skippedVersion: String = "",
+    val welcomed: Boolean = false,
+    // Trackers
+    val trackOnRead: Boolean = true,
+    val trackOnAdd: Boolean = true,
+    // Translation
+    val translator: String = "google",
+    val translateTo: String = "en",
+    /** The folder devices meet in to sync, as a content address. */
+    val syncFolder: String = "",
+    val syncedAt: Long = 0,
+    // You
+    val name: String = "",
+    val picture: String = "",
 )
 
 /** Small synchronous store, so the very first frame already has the right theme. */
@@ -53,34 +170,23 @@ class Settings(private val prefs: SharedPreferences) {
     private val _state = MutableStateFlow(load())
     val state: StateFlow<AppSettings> = _state.asStateFlow()
 
+    @Synchronized
     fun update(block: AppSettings.() -> AppSettings) {
-        val s = _state.value.block()
-        _state.value = s
-        prefs.edit {
-            putString("theme", s.theme.name)
-            putBoolean("dynamic", s.dynamicColor)
-            putInt("seed", s.seed)
-            putBoolean("black", s.pureBlack)
-            putBoolean("coverColors", s.coverColors)
-            putString("reader", s.readerMode.name)
-            putBoolean("twoPages", s.twoPages)
-            putBoolean("screenOn", s.keepScreenOn)
-            putLong("source", s.sourceId)
-            putString("quality", s.quality.name)
-            putBoolean("adult", s.showAdult)
-            putBoolean("insights", s.insights)
-            putBoolean("incognito", s.incognito)
-            putBoolean("wifiOnly", s.wifiOnly)
-            putBoolean("downloadsPaused", s.downloadsPaused)
-            putBoolean("checkUpdates", s.checkUpdates)
-            putString("librarySort", s.librarySort.name)
-            putFloat("dim", s.dim)
-            putString("tint", s.tint.name)
-            putFloat("scrollSpeed", s.scrollSpeed)
-        }
+        _state.value = _state.value.block()
+        prefs.edit { putString(KEY, export()) }
+    }
+
+    fun export(): String = Format.encodeToString(AppSettings.serializer(), _state.value)
+
+    /** Takes settings from a backup; what belongs to this device stays. */
+    fun import(text: String) {
+        val s = Format.decodeFromString(AppSettings.serializer(), text)
+        update { s.copy(appLock = appLock, updateCheckedAt = updateCheckedAt, welcomed = true, picture = picture) }
     }
 
     private fun load(): AppSettings {
+        prefs.getString(KEY, null)?.let { text -> runCatching { return Format.decodeFromString(AppSettings.serializer(), text) } }
+        // Before 0.3 each setting had a key of its own.
         val d = AppSettings()
         return AppSettings(
             theme = enumOr(prefs.getString("theme", null), d.theme),
@@ -104,6 +210,11 @@ class Settings(private val prefs: SharedPreferences) {
             tint = enumOr(prefs.getString("tint", null), d.tint),
             scrollSpeed = prefs.getFloat("scrollSpeed", d.scrollSpeed),
         )
+    }
+
+    private companion object {
+        const val KEY = "all"
+        val Format = Json { ignoreUnknownKeys = true; coerceInputValues = true }
     }
 }
 

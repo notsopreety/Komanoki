@@ -1,31 +1,22 @@
 package app.komanoki.ui.settings
 
-import java.time.format.TextStyle
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -33,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -43,37 +35,17 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.komanoki.BuildConfig
 import app.komanoki.LocalContainer
 import app.komanoki.R
+import app.komanoki.ui.Go
 import app.komanoki.ui.components.SectionTitle
+import app.komanoki.ui.components.SubPage
 import app.komanoki.ui.components.Symbol
 import app.komanoki.ui.components.rowColors
 import app.komanoki.ui.detail.Number
+import eu.kanade.tachiyomi.source.Source
 import java.time.LocalDate
-import androidx.compose.ui.platform.LocalConfiguration
+import java.time.format.TextStyle
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
-
-@Composable
-private fun Page(title: String, back: () -> Unit, content: LazyListScope.() -> Unit) {
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(title) },
-                navigationIcon = {
-                    IconButton(onClick = back, shapes = IconButtonDefaults.shapes()) { Symbol(R.drawable.ic_arrow_back, "Back") }
-                },
-            )
-        },
-    ) { padding ->
-        Box(Modifier.fillMaxSize(), Alignment.TopCenter) {
-            LazyColumn(
-                modifier = Modifier.widthIn(max = 720.dp).fillMaxSize(),
-                contentPadding = PaddingValues(16.dp, padding.calculateTopPadding(), 16.dp, padding.calculateBottomPadding() + 32.dp),
-                verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
-                content = content,
-            )
-        }
-    }
-}
 
 @Composable
 fun StatsScreen(back: () -> Unit) {
@@ -85,7 +57,7 @@ fun StatsScreen(back: () -> Unit) {
     val read = remember(list) { list.filter { it.pages > 0 }.associateBy { it.day } }
     // Today not read yet does not break the streak; it is still going until midnight.
     val streak = generateSequence(if (today in read) today else today - 1) { it - 1 }.takeWhile { it in read }.count()
-    Page("Reading stats", back) {
+    SubPage("Reading stats", back) {
         item {
             Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -126,14 +98,14 @@ fun StatsScreen(back: () -> Unit) {
 private fun duration(seconds: Int) = if (seconds < 3600) "${seconds / 60} min" else "${seconds / 3600} h ${seconds % 3600 / 60} min"
 
 @Composable
-fun AboutScreen(back: () -> Unit) {
+fun AboutScreen(go: Go) {
     val links = LocalUriHandler.current
     val rows = listOf(
         Triple(R.drawable.ic_public, "Source code", "github.com/notsopreety/Komanoki" to "https://github.com/notsopreety/Komanoki"),
         Triple(R.drawable.ic_menu_book, "Licence", "GNU General Public License v3" to "https://github.com/notsopreety/Komanoki/blob/main/LICENSE"),
         Triple(R.drawable.ic_group, "Built with", "Open-source work by others, listed in NOTICE" to "https://github.com/notsopreety/Komanoki/blob/main/NOTICE"),
     )
-    Page("About", back) {
+    SubPage("About", go.back) {
         item {
             Column(Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Image(painterResource(R.drawable.logo), null, Modifier.size(136.dp))

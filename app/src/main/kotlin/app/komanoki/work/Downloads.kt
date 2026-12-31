@@ -2,6 +2,7 @@ package app.komanoki.work
 
 import android.content.ContentResolver
 import android.net.Uri
+import androidx.compose.foundation.layout.size
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
@@ -25,9 +26,11 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import uy.kohesive.injekt.api.get
 
 /** Which chapters a bulk download covers. The list runs from newest to oldest. */
 enum class Batch(val label: String) {
@@ -106,6 +109,14 @@ class Downloads(
     suspend fun save(chapter: Chapter, onPage: suspend (done: Int, total: Int) -> Unit) = coroutineScope {
         val manga = db.manga().get(chapter.mangaId) ?: error("This title is no longer stored")
         val catalog = library.source(manga.source)
+        if (manga.novel) {
+            onPage(0, 1)
+            val target = files.page(files.dir(manga.id, chapter.id).apply { mkdirs() }, 0)
+            target.writeText(library.text(manga, chapter.copy(downloaded = false)))
+            db.chapters().setDownloaded(chapter.id, true)
+            db.downloads().remove(listOf(chapter.id))
+            return@coroutineScope
+        }
         val pages = library.pages(manga, chapter.copy(downloaded = false))
         if (pages.isEmpty()) error("The source returned no pages for this chapter")
         val dir = files.dir(manga.id, chapter.id)

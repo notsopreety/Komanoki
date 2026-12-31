@@ -1,12 +1,20 @@
+# Extensions are separate APKs compiled against these classes, so everything they may touch keeps its name.
+-keep,allowoptimization class eu.kanade.tachiyomi.** { public protected *; }
+-keep,allowoptimization class app.cash.quickjs.** { public protected *; }
+-keep,allowoptimization class okhttp3.** { public protected *; }
+-keep,allowoptimization class okio.** { public protected *; }
+-keep,allowoptimization class org.jsoup.** { public protected *; }
+-keep,allowoptimization class rx.** { public protected *; }
+-keep,allowoptimization class uy.kohesive.injekt.** { public protected *; }
+-keep,allowoptimization class androidx.preference.** { public protected *; }
+-keep,allowoptimization class kotlin.** { public protected *; }
+-keep,allowoptimization class kotlinx.coroutines.** { public protected *; }
+-keep,allowoptimization class kotlinx.serialization.** { public protected *; }
+-keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
 # Injekt resolves types from generic signatures at runtime.
--keepattributes Signature,InnerClasses,EnclosingMethod
 -keep class * extends uy.kohesive.injekt.api.FullTypeReference { *; }
-# R8 full mode drops a subclass's generic signature unless the parent is kept too.
--keep class uy.kohesive.injekt.api.FullTypeReference { *; }
--keep interface uy.kohesive.injekt.api.TypeReference { *; }
--keep,allowobfuscation class eu.kanade.tachiyomi.network.NetworkHelper
--keep,allowobfuscation class eu.kanade.tachiyomi.network.interceptor.RequestRateLimitPolicy
--dontwarn rx.internal.util.unsafe.**
+-keep class com.dokar.quickjs.** { *; }
 -keepclassmembers class rx.internal.util.unsafe.** { long producerIndex; long consumerIndex; }
+-dontwarn rx.internal.util.unsafe.**
 -dontwarn org.jspecify.annotations.**
 -dontwarn com.google.re2j.**

@@ -1,0 +1,14 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="resume" android:enabled="true" android:icon="@drawable/shortcut_resume" android:shortcutShortLabel="@string/shortcut_resume">
+        <intent android:action="app.komanoki.RESUME" android:targetPackage="app.komanoki" android:targetClass="app.komanoki.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="search" android:enabled="true" android:icon="@drawable/shortcut_search" android:shortcutShortLabel="@string/shortcut_search">
+        <intent android:action="app.komanoki.SEARCH" android:targetPackage="app.komanoki" android:targetClass="app.komanoki.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="updates" android:enabled="true" android:icon="@drawable/shortcut_updates" android:shortcutShortLabel="@string/shortcut_updates">
+        <intent android:action="app.komanoki.UPDATES" android:targetPackage="app.komanoki" android:targetClass="app.komanoki.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="downloads" android:enabled="true" android:icon="@drawable/shortcut_downloads" android:shortcutShortLabel="@string/shortcut_downloads">
+        <intent android:action="app.komanoki.DOWNLOADS" android:targetPackage="app.komanoki" android:targetClass="app.komanoki.MainActivity" />
+    </shortcut>
+</shortcuts>
