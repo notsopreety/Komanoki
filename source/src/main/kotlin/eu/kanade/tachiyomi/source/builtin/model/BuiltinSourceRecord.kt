@@ -1,0 +1,27 @@
+package eu.kanade.tachiyomi.source.builtin.model
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class BuiltinEngineType {
+    MADARA,
+    MANGADEX,
+    MANGAKAKALOT,
+    WEEBCENTRAL,
+    MANGATHEMESIA,
+    ATSUMARU,
+    BBATO,
+    MANHUAPLUS,
+    COMICK,
+    WEBTOONS,
+}
+
+@Serializable
+data class BuiltinSourceRecord(
+    val id: Long,
+    val name: String,
+    val baseUrl: String,
+    val lang: String = "en",
+    val engineType: BuiltinEngineType,
+    val isDefaultEnabled: Boolean = true,
+)

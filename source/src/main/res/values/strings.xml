@@ -1,0 +1,5 @@
+<resources>
+    <string name="information_cloudflare_bypass_failure">This site asked for a browser check that could not be completed</string>
+    <string name="information_webview_required">Android System WebView is required for this source</string>
+    <string name="information_webview_outdated">Update Android System WebView for better compatibility</string>
+</resources>

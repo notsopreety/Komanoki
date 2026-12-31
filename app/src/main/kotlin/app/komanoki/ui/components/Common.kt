@@ -1,0 +1,270 @@
+package app.komanoki.ui.components
+
+import androidx.compose.ui.unit.Density
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.ListItemColors
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.toShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.SharedTransitionScope
+import app.komanoki.R
+import app.komanoki.data.Manga
+import app.komanoki.image.Cover
+import coil3.compose.AsyncImage
+import eu.kanade.tachiyomi.source.builtin.BuiltinSourceManager
+
+@Composable
+fun Symbol(@DrawableRes id: Int, label: String? = null, modifier: Modifier = Modifier) =
+    Icon(painterResource(id), label, modifier)
+
+/** Present only when a single pane is showing, so a cover can fly between screens. */
+val LocalSharedScope = compositionLocalOf<SharedTransitionScope?> { null }
+val LocalEntryScope = compositionLocalOf<AnimatedVisibilityScope?> { null }
+
+@Composable
+fun Modifier.sharedCover(key: String?): Modifier {
+    val shared = LocalSharedScope.current ?: return this
+    val entry = LocalEntryScope.current ?: return this
+    if (key == null) return this
+    val motion = MaterialTheme.motionScheme
+    return with(shared) {
+        this@sharedCover.sharedElement(
+            rememberSharedContentState(key),
+            entry,
+            boundsTransform = { _, _ -> motion.defaultSpatialSpec() },
+        )
+    }
+}
+
+@Composable
+fun CoverImage(manga: Manga, modifier: Modifier = Modifier, contentScale: ContentScale = ContentScale.Crop) {
+    val model = remember(manga.source, manga.cover) { manga.cover?.let { Cover(manga.source, it) } }
+    AsyncImage(
+        model = model,
+        contentDescription = null,
+        contentScale = contentScale,
+        modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest),
+    )
+}
+
+/** Grid tile. The corners relax and the cover dips slightly while pressed. */
+@Composable
+fun MangaTile(
+    manga: Manga,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    sharedKey: String? = null,
+    badge: String? = null,
+    onLongClick: (() -> Unit)? = null,
+) {
+    val interactions = remember { MutableInteractionSource() }
+    val pressed by interactions.collectIsPressedAsState()
+    val spec = MaterialTheme.motionScheme
+    val corner by animateDpAsState(if (pressed) 36.dp else 20.dp, spec.fastSpatialSpec(), label = "corner")
+    val scale by animateFloatAsState(if (pressed) 0.96f else 1f, spec.fastSpatialSpec(), label = "scale")
+    Column(
+        modifier
+            .combinedClickable(interactions, indication = null, onClick = onClick, onLongClick = onLongClick)
+            .semantics(mergeDescendants = true) { role = Role.Button },
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(0.7f)
+                .sharedCover(sharedKey)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    shape = RoundedCornerShape(corner.coerceAtLeast(0.dp))
+                    clip = true
+                },
+        ) {
+            CoverImage(manga, Modifier.fillMaxSize())
+            if (badge != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    shape = CircleShape,
+                    modifier = Modifier.padding(8.dp).align(Alignment.TopEnd),
+                ) {
+                    Text(
+                        badge,
+                        style = MaterialTheme.typography.labelMediumEmphasized,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            }
+        }
+        Text(
+            manga.title,
+            style = MaterialTheme.typography.titleSmall,
+            maxLines = 2,
+            minLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 4.dp),
+        )
+    }
+}
+
+@Composable
+fun SourceIcon(id: Long, name: String, modifier: Modifier = Modifier) {
+    val res = remember(id) { BuiltinSourceManager.getIconRes(id, name) }
+    if (res != null) {
+        AsyncImage(res, null, modifier.clip(MaterialShapes.Cookie9Sided.toShape()), contentScale = ContentScale.Crop)
+    } else {
+        Box(
+            modifier.background(MaterialTheme.colorScheme.secondaryContainer, MaterialShapes.Cookie9Sided.toShape()),
+            contentAlignment = Alignment.Center,
+        ) { Text(name.take(1), color = MaterialTheme.colorScheme.onSecondaryContainer) }
+    }
+}
+
+/** Single-choice connected button group. */
+@Composable
+fun <T> Choice(
+    options: List<T>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    label: (T) -> String,
+    modifier: Modifier = Modifier,
+) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+        options.forEachIndexed { i, option ->
+            ToggleButton(
+                checked = option == selected,
+                onCheckedChange = { onSelect(option) },
+                shapes = when (i) {
+                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                    options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                },
+                modifier = Modifier.weight(1f).semantics { role = Role.RadioButton },
+            ) { Text(label(option), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+    }
+}
+
+@Composable
+fun Loading(modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        ContainedLoadingIndicator(Modifier.size(72.dp))
+    }
+}
+
+/** Empty and error states share one layout: a shape, a reason, a way out. */
+@Composable
+fun Message(
+    @DrawableRes icon: Int,
+    title: String,
+    body: String,
+    modifier: Modifier = Modifier,
+    action: String? = null,
+    onAction: () -> Unit = {},
+) {
+    Column(
+        modifier.fillMaxWidth().padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier
+                .size(112.dp)
+                .background(MaterialTheme.colorScheme.secondaryContainer, MaterialShapes.Cookie7Sided.toShape()),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painterResource(icon), null, Modifier.size(44.dp),
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+        }
+        Spacer(Modifier.height(24.dp))
+        Text(title, style = MaterialTheme.typography.headlineSmallEmphasized, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            body,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.widthIn(max = 420.dp),
+        )
+        if (action != null) {
+            Spacer(Modifier.height(24.dp))
+            Button(onClick = onAction, shapes = ButtonDefaults.shapes()) { Text(action) }
+        }
+    }
+}
+
+@Composable
+fun SectionTitle(text: String, modifier: Modifier = Modifier) = Text(
+    text,
+    style = MaterialTheme.typography.titleLargeEmphasized,
+    modifier = modifier.padding(top = 20.dp, bottom = 12.dp),
+)
+
+/** Segmented rows sit one tonal step above the page. Only real selection gets an accent fill. */
+@Composable
+fun rowColors(tintSelected: Boolean = true): ListItemColors {
+    val base = MaterialTheme.colorScheme.surfaceContainer
+    return if (tintSelected) ListItemDefaults.segmentedColors(containerColor = base)
+    else ListItemDefaults.segmentedColors(
+        containerColor = base,
+        selectedContainerColor = base,
+        selectedContentColor = MaterialTheme.colorScheme.onSurface,
+        selectedLeadingContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        selectedSupportingContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+/** Three columns on the smallest phones, roomier tiles once there is space for them. */
+object TileCells : GridCells {
+    override fun Density.calculateCrossAxisCellSizes(availableSize: Int, spacing: Int): List<Int> {
+        val min = if (availableSize > 560.dp.roundToPx()) 136.dp else 96.dp
+        return with(GridCells.Adaptive(min)) { calculateCrossAxisCellSizes(availableSize, spacing) }
+    }
+}
