@@ -1,5 +1,7 @@
 package app.komanoki.data
 
+import androidx.room.AutoMigration
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Embedded
@@ -13,6 +15,10 @@ import androidx.room.Query
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.Update
+import androidx.room.migration.AutoMigrationSpec
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.room.Upsert
+import app.komanoki.source.Status
 import kotlinx.coroutines.flow.Flow
 
 @Entity(
@@ -40,7 +46,19 @@ data class Manga(
     val readerMode: String? = null,
     /** Seed colour extracted from the cover. */
     val seed: Int? = null,
+    val publicUrl: String? = null,
+    /** One per line. */
+    val altTitles: String? = null,
+    @ColumnInfo(defaultValue = "0") val adult: Boolean = false,
+    /** The id the parser library gave this title. */
+    @ColumnInfo(defaultValue = "0") val remoteId: Long = 0,
+    /** The translation the user follows, for sources that carry several. */
+    val branch: String? = null,
+    /** Chapters found by the background check that the user has not looked at yet. */
+    @ColumnInfo(defaultValue = "0") val newChapters: Int = 0,
 ) {
+    val state: Status get() = Status.entries.getOrElse(status) { Status.Unknown }
+
     val genres: List<String>
         get() = genre?.split(',', ';', '|')?.map { it.trim() }?.filter { it.isNotEmpty() }?.distinct().orEmpty()
 }
@@ -63,9 +81,50 @@ data class Chapter(
     val lastPage: Int = 0,
     val pageCount: Int = 0,
     val lastReadAt: Long = 0,
+    /** -1 when the name holds no number. */
+    @ColumnInfo(defaultValue = "-1") val number: Float = -1f,
+    @ColumnInfo(defaultValue = "0") val volume: Int = 0,
+    val branch: String? = null,
+    @ColumnInfo(defaultValue = "0") val downloaded: Boolean = false,
 )
 
-data class LibraryItem(@Embedded val manga: Manga, val unread: Int)
+enum class DownloadState { Queued, Running, Failed }
+
+/** One chapter waiting to be saved. The row goes away once the chapter is complete. */
+@Entity(
+    tableName = "download",
+    foreignKeys = [ForeignKey(Chapter::class, ["id"], ["chapterId"], onDelete = ForeignKey.CASCADE)],
+)
+data class Download(
+    @PrimaryKey val chapterId: Long,
+    val state: DownloadState = DownloadState.Queued,
+    val done: Int = 0,
+    val total: Int = 0,
+    val error: String? = null,
+    val addedAt: Long,
+)
+
+/** What AniList knows about a title, kept as JSON. An empty [json] means it was looked up and not found. */
+@Entity(
+    tableName = "insight",
+    foreignKeys = [ForeignKey(Manga::class, ["id"], ["mangaId"], onDelete = ForeignKey.CASCADE)],
+)
+data class InsightRow(@PrimaryKey val mangaId: Long, val json: String, val fetchedAt: Long)
+
+/** Reading totals for one day, counted from the epoch. */
+@Entity(tableName = "reading_day")
+data class ReadingDay(@PrimaryKey val day: Long, val pages: Int, val seconds: Int)
+
+data class DownloadItem(
+    @Embedded val download: Download,
+    val chapterName: String,
+    @Embedded(prefix = "m_") val manga: Manga,
+)
+
+/** A title with saved chapters. */
+data class SavedTitle(@Embedded val manga: Manga, val chapters: Int)
+
+data class LibraryItem(@Embedded val manga: Manga, val unread: Int, val saved: Int, val newestAt: Long)
 
 data class ReadingItem(
     @Embedded val manga: Manga,
@@ -77,6 +136,8 @@ data class ReadingItem(
     val progress: Float get() = if (pageCount > 0) ((lastPage + 1f) / pageCount).coerceIn(0f, 1f) else 0f
 }
 
+private const val MANGA_COLUMNS = "m.id AS m_id, m.source AS m_source, m.url AS m_url, m.title AS m_title, m.cover AS m_cover, m.author AS m_author, m.description AS m_description, m.genre AS m_genre, m.status AS m_status, m.rating AS m_rating, m.inLibrary AS m_inLibrary, m.addedAt AS m_addedAt, m.lastReadAt AS m_lastReadAt, m.fetchedAt AS m_fetchedAt, m.seenAt AS m_seenAt, m.readerMode AS m_readerMode, m.seed AS m_seed, m.publicUrl AS m_publicUrl, m.altTitles AS m_altTitles, m.adult AS m_adult, m.remoteId AS m_remoteId, m.branch AS m_branch, m.newChapters AS m_newChapters"
+
 @Dao
 interface MangaDao {
     @Query("SELECT * FROM manga WHERE id = :id")
@@ -86,7 +147,9 @@ interface MangaDao {
     suspend fun get(id: Long): Manga?
 
     @Query(
-        """SELECT m.*, (SELECT COUNT(*) FROM chapter c WHERE c.mangaId = m.id AND c.read = 0) AS unread
+        """SELECT m.*, (SELECT COUNT(*) FROM chapter c WHERE c.mangaId = m.id AND c.read = 0 AND c.branch IS COALESCE(m.branch, c.branch)) AS unread,
+        (SELECT COUNT(*) FROM chapter c WHERE c.mangaId = m.id AND c.downloaded = 1) AS saved,
+        COALESCE((SELECT MAX(uploadedAt) FROM chapter c WHERE c.mangaId = m.id), 0) AS newestAt
         FROM manga m WHERE m.inLibrary = 1 ORDER BY MAX(m.lastReadAt, m.addedAt) DESC""",
     )
     fun library(): Flow<List<LibraryItem>>
@@ -101,6 +164,9 @@ interface MangaDao {
         WHERE m.lastReadAt > 0 ORDER BY m.lastReadAt DESC LIMIT :limit""",
     )
     fun reading(limit: Int): Flow<List<ReadingItem>>
+
+    @Query("SELECT * FROM manga WHERE inLibrary = 1 OR lastReadAt > 0")
+    suspend fun worthKeeping(): List<Manga>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIgnore(items: List<Manga>): List<Long>
@@ -137,8 +203,29 @@ interface MangaDao {
     @Query("UPDATE manga SET lastReadAt = 0")
     suspend fun forgetAll()
 
+    @Query("UPDATE manga SET branch = :branch WHERE id = :id")
+    suspend fun setBranch(id: Long, branch: String?)
+
+    @Query("UPDATE manga SET newChapters = newChapters + :count WHERE id = :id")
+    suspend fun addNew(id: Long, count: Int)
+
+    @Query("UPDATE manga SET newChapters = 0 WHERE id = :id AND newChapters > 0")
+    suspend fun clearNew(id: Long)
+
+    @Query("SELECT * FROM insight WHERE mangaId = :id")
+    fun observeInsight(id: Long): Flow<InsightRow?>
+
+    @Query("SELECT * FROM insight WHERE mangaId = :id")
+    suspend fun insight(id: Long): InsightRow?
+
+    @Upsert
+    suspend fun putInsight(row: InsightRow)
+
+    @Query("SELECT i.* FROM insight i JOIN manga m ON m.id = i.mangaId WHERE i.json != '' AND (m.inLibrary = 1 OR m.lastReadAt > 0) ORDER BY m.lastReadAt DESC LIMIT 60")
+    fun insights(): Flow<List<InsightRow>>
+
     /** Listing leftovers the user never opened again. */
-    @Query("DELETE FROM manga WHERE inLibrary = 0 AND lastReadAt = 0 AND seenAt < :before")
+    @Query("DELETE FROM manga WHERE inLibrary = 0 AND lastReadAt = 0 AND seenAt < :before AND NOT EXISTS (SELECT 1 FROM chapter c WHERE c.mangaId = manga.id AND c.downloaded = 1)")
     suspend fun prune(before: Long)
 }
 
@@ -153,11 +240,27 @@ interface ChapterDao {
     @Query("SELECT * FROM chapter WHERE id = :id")
     suspend fun get(id: Long): Chapter?
 
-    @Query("SELECT * FROM chapter WHERE mangaId = :mangaId AND position < :position ORDER BY position DESC LIMIT 1")
-    suspend fun next(mangaId: Long, position: Int): Chapter?
+    /** The next chapter of the same translation. Other groups' copies of the same number are skipped. */
+    @Query(
+        """SELECT * FROM chapter WHERE mangaId = :mangaId AND position < :position AND branch IS :branch
+        AND (:number < 0 OR number < 0 OR number > :number) ORDER BY position DESC LIMIT 1""",
+    )
+    suspend fun next(mangaId: Long, position: Int, branch: String?, number: Float): Chapter?
 
-    @Query("SELECT * FROM chapter WHERE mangaId = :mangaId AND position > :position ORDER BY position LIMIT 1")
-    suspend fun previous(mangaId: Long, position: Int): Chapter?
+    @Query(
+        """SELECT * FROM chapter WHERE mangaId = :mangaId AND position > :position AND branch IS :branch
+        AND (:number < 0 OR number < 0 OR number < :number) ORDER BY position LIMIT 1""",
+    )
+    suspend fun previous(mangaId: Long, position: Int, branch: String?, number: Float): Chapter?
+
+    @Query("UPDATE chapter SET downloaded = :value WHERE id = :id")
+    suspend fun setDownloaded(id: Long, value: Boolean)
+
+    @Query("SELECT id FROM chapter WHERE downloaded = 1")
+    suspend fun downloadedIds(): List<Long>
+
+    @Query("SELECT COUNT(*) FROM chapter WHERE read = 1")
+    fun readCount(): Flow<Int>
 
     @Insert
     suspend fun insert(items: List<Chapter>)
@@ -170,19 +273,24 @@ interface ChapterDao {
 
     /** Merges a freshly fetched list, keeping reading progress. */
     @Transaction
-    suspend fun sync(mangaId: Long, fetched: List<Chapter>) {
+    suspend fun sync(mangaId: Long, fetched: List<Chapter>): Int {
         val old = list(mangaId).associateBy { it.url }
         val merged = fetched.map { new ->
             val o = old[new.url] ?: return@map new
             new.copy(
                 id = o.id, read = o.read, lastPage = o.lastPage,
-                pageCount = o.pageCount, lastReadAt = o.lastReadAt,
+                pageCount = o.pageCount, lastReadAt = o.lastReadAt, downloaded = o.downloaded,
             )
         }
-        insert(merged.filter { it.id == 0L })
+        val fresh = merged.filter { it.id == 0L }
+        insert(fresh)
         update(merged.filter { it.id != 0L && it != old[it.url] })
         val keep = fetched.mapTo(HashSet()) { it.url }
-        old.values.filter { it.url !in keep }.map { it.id }.chunked(500).forEach { delete(it) }
+        // Chapters saved on the device outlive their removal from the site.
+        val (saved, gone) = old.values.filter { it.url !in keep }.partition { it.downloaded }
+        gone.map { it.id }.chunked(500).forEach { delete(it) }
+        update(saved.mapIndexed { i, c -> c.copy(position = fetched.size + i) })
+        return if (old.isEmpty()) 0 else fresh.size
     }
 
     @Query(
@@ -197,10 +305,78 @@ interface ChapterDao {
     /** Marks this chapter and everything older. */
     @Query("UPDATE chapter SET read = 1 WHERE mangaId = :mangaId AND position >= :position")
     suspend fun markReadUpTo(mangaId: Long, position: Int)
+
+    @Query("UPDATE chapter SET read = 1 WHERE mangaId = :mangaId AND url IN (:urls)")
+    suspend fun markReadByUrl(mangaId: Long, urls: List<String>)
 }
 
-@Database(entities = [Manga::class, Chapter::class], version = 1)
+@Dao
+interface DownloadDao {
+    @Query(
+        """SELECT d.*, c.name AS chapterName, $MANGA_COLUMNS
+        FROM download d JOIN chapter c ON c.id = d.chapterId JOIN manga m ON m.id = c.mangaId ORDER BY d.addedAt, c.position DESC""",
+    )
+    fun queue(): Flow<List<DownloadItem>>
+
+    @Query("SELECT d.* FROM download d JOIN chapter c ON c.id = d.chapterId WHERE c.mangaId = :mangaId")
+    fun of(mangaId: Long): Flow<List<Download>>
+
+    @Query("SELECT d.* FROM download d JOIN chapter c ON c.id = d.chapterId WHERE d.state != 'Failed' ORDER BY d.addedAt, c.position DESC LIMIT 1")
+    suspend fun next(): Download?
+
+    @Query("SELECT COUNT(*) FROM download WHERE state != 'Failed'")
+    suspend fun waiting(): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun add(items: List<Download>)
+
+    @Query("UPDATE download SET state = :state, done = :done, total = :total, error = :error WHERE chapterId = :id")
+    suspend fun update(id: Long, state: DownloadState, done: Int, total: Int, error: String? = null)
+
+    @Query("UPDATE download SET state = 'Queued', error = NULL WHERE state != 'Queued'")
+    suspend fun requeue()
+
+    @Query("DELETE FROM download WHERE chapterId IN (:ids)")
+    suspend fun remove(ids: List<Long>)
+
+    @Query("DELETE FROM download")
+    suspend fun clear()
+
+    @Query(
+        """SELECT m.*, COUNT(*) AS chapters FROM manga m JOIN chapter c ON c.mangaId = m.id
+        WHERE c.downloaded = 1 GROUP BY m.id ORDER BY m.title""",
+    )
+    fun saved(): Flow<List<SavedTitle>>
+}
+
+@Dao
+interface StatsDao {
+    @Query("SELECT * FROM reading_day ORDER BY day DESC")
+    fun days(): Flow<List<ReadingDay>>
+
+    @Query(
+        """INSERT INTO reading_day (day, pages, seconds) VALUES (:day, :pages, :seconds)
+        ON CONFLICT(day) DO UPDATE SET pages = pages + excluded.pages, seconds = seconds + excluded.seconds""",
+    )
+    suspend fun add(day: Long, pages: Int, seconds: Int)
+}
+
+/** Version 1 stored the status numbers of one parser family. Titles are also fetched again, for the new fields. */
+class From1 : AutoMigrationSpec {
+    override fun onPostMigrate(db: SupportSQLiteDatabase) = db.execSQL(
+        """UPDATE manga SET fetchedAt = 0, status =
+        CASE status WHEN 1 THEN 1 WHEN 2 THEN 2 WHEN 4 THEN 2 WHEN 5 THEN 4 WHEN 6 THEN 3 ELSE 0 END""",
+    )
+}
+
+@Database(
+    entities = [Manga::class, Chapter::class, Download::class, InsightRow::class, ReadingDay::class],
+    version = 2,
+    autoMigrations = [AutoMigration(1, 2, From1::class)],
+)
 abstract class Db : RoomDatabase() {
     abstract fun manga(): MangaDao
     abstract fun chapters(): ChapterDao
+    abstract fun downloads(): DownloadDao
+    abstract fun stats(): StatsDao
 }

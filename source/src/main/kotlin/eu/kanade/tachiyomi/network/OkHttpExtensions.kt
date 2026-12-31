@@ -125,6 +125,9 @@ fun OkHttpClient.newCachelessCallWithProgress(
 ): Call {
     val progressClient = newBuilder()
         .cache(null)
+        // Images on a slow line can take longer than any sensible limit on a whole call. A stalled
+        // read still fails after the read timeout.
+        .callTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS)
         .addNetworkInterceptor { chain ->
             val request = chain.request()
                 .newBuilder()

@@ -8,7 +8,12 @@ import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.heightIn
+import app.komanoki.data.Suggestion
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -46,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -85,8 +91,13 @@ fun Modifier.sharedCover(key: String?): Modifier {
 }
 
 @Composable
-fun CoverImage(manga: Manga, modifier: Modifier = Modifier, contentScale: ContentScale = ContentScale.Crop) {
-    val model = remember(manga.source, manga.cover) { manga.cover?.let { Cover(manga.source, it) } }
+fun CoverImage(manga: Manga, modifier: Modifier = Modifier, contentScale: ContentScale = ContentScale.Crop) =
+    Artwork(manga.source, manga.cover, modifier, contentScale)
+
+/** [source] 0 is a plain web image, from no reading source in particular. */
+@Composable
+fun Artwork(source: Long, url: String?, modifier: Modifier = Modifier, contentScale: ContentScale = ContentScale.Crop) {
+    val model = remember(source, url) { url?.let { Cover(source, it) } }
     AsyncImage(
         model = model,
         contentDescription = null,
@@ -159,10 +170,19 @@ fun SourceIcon(id: Long, name: String, modifier: Modifier = Modifier) {
     if (res != null) {
         AsyncImage(res, null, modifier.clip(MaterialShapes.Cookie9Sided.toShape()), contentScale = ContentScale.Crop)
     } else {
-        Box(
-            modifier.background(MaterialTheme.colorScheme.secondaryContainer, MaterialShapes.Cookie9Sided.toShape()),
-            contentAlignment = Alignment.Center,
-        ) { Text(name.take(1), color = MaterialTheme.colorScheme.onSecondaryContainer) }
+        // Three colour pairs keep neighbours apart without inventing brand colours.
+        val scheme = MaterialTheme.colorScheme
+        val (back, ink) = when ((id and 0xff).toInt() % 3) {
+            0 -> scheme.primaryContainer to scheme.onPrimaryContainer
+            1 -> scheme.secondaryContainer to scheme.onSecondaryContainer
+            else -> scheme.tertiaryContainer to scheme.onTertiaryContainer
+        }
+        Box(modifier.background(back, MaterialShapes.Cookie9Sided.toShape()), contentAlignment = Alignment.Center) {
+            Text(
+                name.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "?", color = ink,
+                style = MaterialTheme.typography.labelLargeEmphasized,
+            )
+        }
     }
 }
 
@@ -175,6 +195,8 @@ fun <T> Choice(
     label: (T) -> String,
     modifier: Modifier = Modifier,
 ) {
+    // Equal shares of the width would cut large text short, so let it scroll instead.
+    if (LocalDensity.current.fontScale > 1.3f) return ChoiceStrip(options, selected, onSelect, label, modifier)
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
         options.forEachIndexed { i, option ->
             ToggleButton(
@@ -188,6 +210,50 @@ fun <T> Choice(
                 modifier = Modifier.weight(1f).semantics { role = Role.RadioButton },
             ) { Text(label(option), maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
+    }
+}
+
+/** Like [Choice], for more options than fit side by side. */
+@Composable
+fun <T> ChoiceStrip(
+    options: List<T>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    label: (T) -> String,
+    modifier: Modifier = Modifier,
+    icon: (@Composable (T) -> Unit)? = null,
+) {
+    Row(
+        modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+    ) {
+        options.forEachIndexed { i, option ->
+            val shapes = when (i) {
+                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+            }
+            val role = Modifier.heightIn(min = if (icon != null) 52.dp else 48.dp).semantics { role = Role.RadioButton }
+            if (icon != null) {
+                ToggleButton(option == selected, { onSelect(option) }, role, shapes = shapes, icon = { icon(option) }) {
+                    Text(label(option), maxLines = 1)
+                }
+            } else {
+                ToggleButton(option == selected, { onSelect(option) }, role, shapes = shapes) { Text(label(option), maxLines = 1) }
+            }
+        }
+    }
+}
+
+/** Something to look for: known by name, not yet found in any source. */
+@Composable
+fun SuggestionTile(item: Suggestion, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier.clip(RoundedCornerShape(20.dp)).clickable(onClickLabel = "Search for it", onClick = onClick)) {
+        Artwork(0, item.cover, Modifier.fillMaxWidth().aspectRatio(0.7f).clip(RoundedCornerShape(20.dp)))
+        Text(
+            item.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(4.dp, 8.dp, 4.dp, 4.dp),
+        )
     }
 }
 

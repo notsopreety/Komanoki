@@ -1,13 +1,13 @@
 package app.komanoki.ui.discover
 
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.material3.Surface
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -24,6 +24,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
@@ -39,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -51,24 +53,29 @@ import app.komanoki.LocalContainer
 import app.komanoki.R
 import app.komanoki.data.Manga
 import app.komanoki.data.friendly
+import app.komanoki.source.SourceInfo
 import app.komanoki.ui.components.MangaTile
 import app.komanoki.ui.components.Message
 import app.komanoki.ui.components.SourceIcon
 import app.komanoki.ui.components.Symbol
 import app.komanoki.ui.coverKey
-import eu.kanade.tachiyomi.source.CatalogueSource
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 data class SourceHits(
-    val source: CatalogueSource,
+    val source: SourceInfo,
     val items: List<Manga>? = null,
     val error: String? = null,
 )
@@ -84,15 +91,16 @@ class SearchViewModel(private val c: Container) : ViewModel() {
         last = q
         job?.cancel()
         job = viewModelScope.launch {
-            val sources = c.sources.builtinSources.first { it.isNotEmpty() }
+            val sources = withContext(Dispatchers.Default) { c.catalogs.enabled.value }
+            val showAdult = c.settings.state.value.showAdult
             hits.value = sources.map { SourceHits(it) }
-            val gate = Semaphore(5)
+            val gate = Semaphore(6)
             sources.forEach { source ->
                 launch {
                     gate.withPermit {
                         val result = try {
-                            val listing = withTimeout(25_000) { c.library.search(source, q) }
-                            SourceHits(source, listing.items.take(20))
+                            val listing = withTimeout(25_000) { c.library.search(source.id, q) }
+                            SourceHits(source, listing.items.filter { showAdult || !it.adult }.take(20))
                         } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
                             SourceHits(source, error = "Took too long to answer")
                         } catch (e: CancellationException) {

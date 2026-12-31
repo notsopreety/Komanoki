@@ -6,7 +6,15 @@ import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
 import android.graphics.Rect
 import android.os.Build
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import app.komanoki.data.Library
+import app.komanoki.net.OnBytes
+import app.komanoki.net.PageFiles
+import app.komanoki.net.Transport
+import app.komanoki.source.PageRef
 import coil3.ImageLoader
 import coil3.asImage
 import coil3.decode.DataSource
@@ -26,16 +34,17 @@ import coil3.request.crossfade
 import coil3.size.pxOrElse
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.awaitSuccess
-import eu.kanade.tachiyomi.source.model.Page
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import okhttp3.Response
+import okhttp3.OkHttpClient
+import okio.ByteString.Companion.toByteString
+import okio.Path.Companion.toOkioPath
+import okio.Path.Companion.toPath
 import okio.buffer
 
 /** A cover, fetched with the headers its source needs. */
@@ -49,6 +58,7 @@ data class Cover(val source: Long, val url: String) {
  */
 data class PageImage(
     val source: Long,
+    val mangaId: Long,
     val chapterId: Long,
     val index: Int,
     val url: String,
@@ -59,67 +69,109 @@ data class PageImage(
     val key get() = "page:$chapterId:$index"
 }
 
-/** Downloads images into Coil's disk cache through the owning source's HTTP client. */
-class ImageStore(private val library: Library, private val disk: DiskCache) {
-    // Striped locks: the preloader and the UI never download the same file twice.
-    private val locks = Array(32) { Mutex() }
+/** The first rows of a page that is still arriving. */
+class Preview(val bitmap: Bitmap, val width: Int, val height: Int)
 
-    suspend fun cover(cover: Cover): DiskCache.Snapshot = cached(cover.key) {
-        val source = library.source(cover.source)
-        source.client.newCall(GET(cover.url, source.headers)).awaitSuccess()
-    }
+/** Finds images on the device first, then brings them in through the owning source. */
+class ImageStore(
+    private val library: Library,
+    private val disk: DiskCache,
+    private val files: PageFiles,
+    private val transport: Transport,
+    private val plain: OkHttpClient,
+) {
+    // Striped locks: the preloader and the UI never download the same file twice. Many stripes, because a
+    // slow transfer holds its lock for long and must not keep an unrelated page waiting.
+    private val locks = Array(1024) { Mutex() }
 
-    suspend fun page(image: PageImage, progress: Page? = null): DiskCache.Snapshot = cached(image.key) {
-        val source = library.source(image.source)
-        val page = progress ?: Page(image.index, image.url, image.imageUrl)
-        if (page.imageUrl.isNullOrEmpty()) page.imageUrl = source.getImageUrl(page)
-        source.getImage(page)
-    }
+    private fun lock(key: String) = locks[(key.hashCode() and 0x7fffffff) % locks.size]
 
-    /** Pixel size of a downloaded page. Throws (and evicts it) when it is not an image. */
-    suspend fun measure(image: PageImage, progress: Page): Pair<Int, Int> = withContext(Dispatchers.IO) {
-        page(image, progress).use { snapshot ->
-            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(snapshot.data.toString(), opts)
-            opts.outWidth to opts.outHeight
-        }.also { (w, h) ->
-            if (w <= 0 || h <= 0) {
-                disk.remove(image.key)
-                error("The source sent something that is not an image")
+    suspend fun cover(cover: Cover): DiskCache.Snapshot = withContext(Dispatchers.IO) {
+        disk.openSnapshot(cover.key) ?: lock(cover.key).withLock {
+            disk.openSnapshot(cover.key) ?: store(cover.key) { target ->
+                val response = if (cover.source == 0L) plain.newCall(GET(cover.url)).awaitSuccess()
+                else library.source(cover.source).openCover(cover.url)
+                response.use { r -> disk.fileSystem.sink(target).buffer().use { it.writeAll(r.body.source()) } }
             }
         }
     }
 
-    private suspend fun cached(key: String, download: suspend () -> Response): DiskCache.Snapshot =
-        withContext(Dispatchers.IO) {
-            disk.openSnapshot(key) ?: locks[(key.hashCode() and 0x7fffffff) % locks.size].withLock {
-                disk.openSnapshot(key) ?: download().use { response ->
-                    val editor = disk.openEditor(key) ?: error("Image cache is busy")
-                    try {
-                        val job = currentCoroutineContext()
-                        disk.fileSystem.sink(editor.data).buffer().use { sink ->
-                            val body = response.body.source()
-                            while (body.read(sink.buffer, 64 * 1024L) != -1L) {
-                                job.ensureActive()
-                                sink.emitCompleteSegments()
-                            }
-                        }
-                        editor.commitAndOpenSnapshot() ?: error("Image cache is full")
-                    } catch (e: Throwable) {
-                        runCatching { editor.abort() }
-                        throw e
-                    }
-                }
-            }
+    /** A page on disk. Close it when done, so the cache may evict it again. */
+    class Held(val path: String, val snapshot: DiskCache.Snapshot?) : AutoCloseable {
+        override fun close() {
+            snapshot?.close()
         }
+    }
+
+    private fun held(image: PageImage): Held? =
+        files.find(image.mangaId, image.chapterId, image.index)?.let { Held(it.path, null) }
+            ?: disk.openSnapshot(image.key)?.let { Held(it.data.toString(), it) }
+
+    private fun part(image: PageImage) = files.partial.resolve("${image.chapterId}-${image.index}.part")
+
+    suspend fun page(image: PageImage, onBytes: OnBytes = OnBytes { _, _ -> }): Held = withContext(Dispatchers.IO) {
+        held(image) ?: lock(image.key).withLock {
+            held(image) ?: store(image.key) { target ->
+                val file = target.toFile()
+                transport.fetch(library.source(image.source), PageRef(image.url, image.imageUrl), file, part(image), onBytes = onBytes)
+            }.let { Held(it.data.toString(), it) }
+        }
+    }
+
+    private suspend fun store(key: String, write: suspend (okio.Path) -> Unit): DiskCache.Snapshot {
+        // The write can take minutes, so it goes to a side file and the cache entry is only held briefly.
+        val side = files.partial.resolve("$key.done".toByteArray().toByteString().sha256().hex())
+        try {
+            write(side.toOkioPath())
+            val editor = disk.openEditor(key) ?: error("Image cache is busy")
+            try {
+                if (!side.renameTo(editor.data.toFile())) side.copyTo(editor.data.toFile(), overwrite = true)
+                return editor.commitAndOpenSnapshot() ?: error("Image cache is full")
+            } catch (e: Throwable) {
+                runCatching { editor.abort() }
+                throw e
+            }
+        } finally {
+            side.delete()
+        }
+    }
+
+    /** Pixel size of a page, bringing it in first if needed. */
+    suspend fun measure(image: PageImage, onBytes: OnBytes): Pair<Int, Int> = page(image, onBytes).use { held ->
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(held.path, opts)
+        if (opts.outWidth <= 0 || opts.outHeight <= 0) {
+            disk.remove(image.key)
+            error("The source sent something that is not an image")
+        }
+        opts.outWidth to opts.outHeight
+    }
+
+    /** Decodes whatever has arrived so far. The decoder leaves the missing rows empty. */
+    suspend fun preview(image: PageImage): Preview? = withContext(Dispatchers.IO) {
+        val path = part(image).path
+        runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            if (part(image).length() == 0L) return@runCatching null
+            BitmapFactory.decodeFile(path, bounds)
+            if (bounds.outWidth <= 0) return@runCatching null
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= 480 || bounds.outHeight / sample > 4096) sample *= 2
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+            }
+            // Rows that have not arrived are zero. Declaring alpha makes them transparent instead of black.
+            BitmapFactory.decodeFile(path, opts)?.apply { setHasAlpha(true) }?.let { Preview(it, bounds.outWidth, bounds.outHeight) }
+        }.getOrNull()
+    }
 
     private val decodeGate = Semaphore(Runtime.getRuntime().availableProcessors().coerceIn(2, 4))
 
     suspend fun band(image: PageImage, targetWidth: Int, config: Bitmap.Config): Bitmap =
         withContext(Dispatchers.IO) {
-            page(image).use { snapshot ->
+            page(image).use { held ->
                 decodeGate.withPermit {
-                    val path = snapshot.data.toString()
+                    val path = held.path
                     val decoder = if (Build.VERSION.SDK_INT >= 31) {
                         BitmapRegionDecoder.newInstance(path)
                     } else {
@@ -174,7 +226,10 @@ fun buildImageLoader(context: Context, disk: DiskCache, store: ImageStore, lowRa
                                 dataSource = DataSource.DISK,
                             )
                         } else {
-                            store.page(data).asResult(disk, data.key)
+                            val held = store.page(data)
+                            held.snapshot?.asResult(disk, data.key) ?: SourceFetchResult(
+                                ImageSource(held.path.toPath(), disk.fileSystem), null, DataSource.DISK,
+                            )
                         }
                     }
                 },

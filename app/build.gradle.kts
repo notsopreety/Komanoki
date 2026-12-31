@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose.compiler)
@@ -14,8 +16,23 @@ android {
         applicationId = "app.komanoki"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    // Release builds use the key named in local.properties (komanoki.signing=/path/to/signing.properties).
+    // Without one they fall back to the debug key, which is fine for trying things out.
+    val local = Properties().apply { rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use(::load) }
+    val signing = local.getProperty("komanoki.signing")?.let(::File)?.takeIf { it.exists() }
+        ?.let { file -> Properties().apply { file.inputStream().use(::load) } }
+    if (signing != null) {
+        signingConfigs.create("release") {
+            storeFile = File(signing.getProperty("storeFile"))
+            storePassword = signing.getProperty("storePassword")
+            keyAlias = signing.getProperty("keyAlias")
+            keyPassword = signing.getProperty("keyPassword")
+        }
     }
 
     buildTypes {
@@ -24,12 +41,14 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Local builds are signed with the debug key; replace before distributing.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
 
     compileOptions {
         isCoreLibraryDesugaringEnabled = true
@@ -50,6 +69,8 @@ kotlin {
             "androidx.compose.foundation.layout.ExperimentalLayoutApi",
             "kotlinx.coroutines.ExperimentalCoroutinesApi",
             "kotlinx.coroutines.FlowPreview",
+            "org.koitharu.kotatsu.parsers.InternalParsersApi",
+            "org.koitharu.kotatsu.parsers.DirectParsersAccess",
         )
     }
 }
@@ -90,4 +111,11 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.telephoto.coil)
     implementation(libs.materialkolor)
+    implementation(libs.androidx.work)
+    implementation(libs.serialization.json)
+    // Android ships its own org.json.
+    implementation(libs.parsers) { exclude(group = "org.json", module = "json") }
+
+    androidTestImplementation(libs.test.junit)
+    androidTestImplementation(libs.test.runner)
 }

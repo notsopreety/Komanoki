@@ -1,101 +1,89 @@
 package app.komanoki.data
 
-import eu.kanade.tachiyomi.source.CatalogueSource
-import eu.kanade.tachiyomi.source.builtin.BuiltinSourceManager
-import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import androidx.compose.foundation.layout.size
+import app.komanoki.net.PageFiles
+import app.komanoki.source.Catalog
+import app.komanoki.source.Catalogs
+import app.komanoki.source.Found
+import app.komanoki.source.PageRef
+import app.komanoki.source.Query
+import app.komanoki.source.Sort
+import app.komanoki.source.Status
 import eu.kanade.tachiyomi.source.model.rating
-import eu.kanade.tachiyomi.source.online.HttpSource
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import java.util.concurrent.atomic.AtomicInteger
 
 data class Listing(val items: List<Manga>, val hasNext: Boolean)
 
-enum class Feed(val label: String) { Popular("Popular"), Latest("Latest") }
-
 /** The one place that turns source models into stored rows. */
-class Library(private val db: Db, val sources: BuiltinSourceManager) {
+class Library(private val db: Db, private val catalogs: Catalogs, private val files: PageFiles) {
     private val manga = db.manga()
     private val chapters = db.chapters()
 
-    suspend fun source(id: Long): HttpSource {
-        val loaded = sources.builtinSources.first { it.isNotEmpty() }
-        return (loaded.firstOrNull { it.id == id } ?: sources.create(id)) as? HttpSource
-            ?: error("This source is no longer available")
+    fun source(id: Long): Catalog = catalogs.get(id)
+
+    suspend fun list(sourceId: Long, query: Query, page: Int, seen: Int): Listing = io {
+        val catalog = source(sourceId)
+        store(catalog, catalog.list(query, page, seen))
     }
 
-    suspend fun feed(sourceId: Long, feed: Feed, page: Int): Listing = io {
-        val source = source(sourceId)
-        store(source, if (feed == Feed.Popular) source.getPopularManga(page) else source.getLatestUpdates(page))
+    suspend fun search(sourceId: Long, text: String): Listing = list(sourceId, Query(Sort.Popular, text), 1, 0)
+
+    suspend fun related(row: Manga): List<Manga> = io {
+        val catalog = source(row.source)
+        store(catalog, Found(catalog.related(row), false)).items
     }
 
-    suspend fun search(source: CatalogueSource, query: String, page: Int = 1): Listing = io {
-        store(source, source.getSearchManga(page, query, FilterList()))
-    }
-
-    private suspend fun store(source: CatalogueSource, page: MangasPage): Listing {
+    private suspend fun store(catalog: Catalog, found: Found): Listing {
         val now = System.currentTimeMillis()
-        val rows = page.mangas
-            .filter { it.url.isNotBlank() }
-            .distinctBy { it.url }
-            .map {
-                Manga(
-                    source = source.id, url = it.url, title = it.title.trim(), cover = it.thumbnail_url,
-                    author = it.author, rating = it.rating, status = it.status, seenAt = now,
-                )
-            }
-        return Listing(manga.upsertListing(source.id, rows), page.hasNextPage && rows.isNotEmpty())
+        val rows = found.items.filter { it.url.isNotBlank() && it.title.isNotBlank() }.distinctBy { it.url }
+            .map { it.copy(source = catalog.info.id, seenAt = now, description = null) }
+        return Listing(manga.upsertListing(catalog.info.id, rows), found.hasNext && rows.isNotEmpty())
     }
 
-    /** Fetches details and chapters. Reading progress is preserved. */
-    suspend fun refresh(id: Long) = io {
-        val row = manga.get(id) ?: return@io
-        val source = source(row.source)
-        val request = SManga.create().apply {
-            url = row.url
-            title = row.title
-            thumbnail_url = row.cover
-        }
-        val result = source.getMangaUpdate(request, emptyList(), fetchDetails = true, fetchChapters = true)
-        val details = result.manga
-        chapters.sync(
-            id,
-            result.chapters.distinctBy { it.url }.mapIndexed { i, c ->
-                Chapter(
-                    mangaId = id, url = c.url, name = c.name.trim().ifEmpty { "Chapter" },
-                    scanlator = c.scanlator?.takeIf { it.isNotBlank() }, uploadedAt = c.date_upload, position = i,
-                )
-            },
-        )
+    /** Fetches details and chapters. Reading progress is preserved. Returns how many chapters are new. */
+    suspend fun refresh(id: Long): Int = io {
+        val row = manga.get(id) ?: return@io 0
+        val result = source(row.source).details(row)
+        val list = result.chapters.distinctBy { it.url }
+            .mapIndexed { i, c -> c.copy(mangaId = id, position = i, name = c.name.ifEmpty { "Chapter" }) }
+        val fresh = chapters.sync(id, list)
         // Re-read: the user may have toggled something while we were on the network.
-        val current = manga.get(id) ?: return@io
+        val current = manga.get(id) ?: return@io 0
+        val d = result.manga
+        val branches = list.groupingBy { it.branch }.eachCount()
         manga.update(
             current.copy(
-                // `title` is lateinit in the source model and some parsers leave it unset.
-                title = runCatching { details.title }.getOrNull()?.takeIf { it.isNotBlank() } ?: current.title,
-                cover = details.thumbnail_url?.takeIf { it.isNotBlank() } ?: current.cover,
-                author = details.author?.takeIf { it.isNotBlank() } ?: current.author,
-                description = details.description?.takeIf { it.isNotBlank() } ?: current.description,
-                genre = details.genre?.takeIf { it.isNotBlank() } ?: current.genre,
-                status = details.status.takeIf { it != SManga.UNKNOWN } ?: current.status,
-                rating = details.rating ?: current.rating,
+                title = d.title.ifBlank { current.title },
+                cover = d.cover?.takeIf { it.isNotBlank() } ?: current.cover,
+                author = d.author?.takeIf { it.isNotBlank() } ?: current.author,
+                description = d.description?.takeIf { it.isNotBlank() } ?: current.description,
+                genre = d.genre?.takeIf { it.isNotBlank() } ?: current.genre,
+                status = if (d.state != app.komanoki.source.Status.Unknown) d.status else current.status,
+                rating = d.rating ?: current.rating,
+                altTitles = d.altTitles ?: current.altTitles,
+                publicUrl = d.publicUrl ?: current.publicUrl,
+                adult = d.adult || current.adult,
+                // Follow the most complete translation until the user picks another.
+                branch = current.branch?.takeIf { it in branches }
+                    ?: branches.takeIf { it.size > 1 }?.maxBy { it.value }?.key,
                 fetchedAt = System.currentTimeMillis(),
             ),
         )
+        fresh
     }
 
     /** Refreshes the whole library, a few titles at a time. Returns how many failed. */
-    suspend fun refreshLibrary(onProgress: (Float) -> Unit): Int = coroutineScope {
+    suspend fun refreshLibrary(onFresh: suspend (Manga, Int) -> Unit = { _, _ -> }, onProgress: (Float) -> Unit): Int = coroutineScope {
         val all = manga.libraryOnce()
         val gate = Semaphore(4)
         val done = AtomicInteger()
@@ -104,7 +92,11 @@ class Library(private val db: Db, val sources: BuiltinSourceManager) {
             launch {
                 gate.withPermit {
                     try {
-                        refresh(row.id)
+                        val fresh = refresh(row.id)
+                        if (fresh > 0) {
+                            manga.addNew(row.id, fresh)
+                            onFresh(row, fresh)
+                        }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
@@ -117,24 +109,30 @@ class Library(private val db: Db, val sources: BuiltinSourceManager) {
         failed.get()
     }
 
-    suspend fun pages(row: Manga, chapter: Chapter): List<Page> = io {
-        source(row.source).getPageList(
-            SChapter.create().apply {
-                url = chapter.url
-                name = chapter.name
-            },
-        )
+    /** A saved chapter opens without touching the network. */
+    suspend fun pages(row: Manga, chapter: Chapter): List<PageRef> = io {
+        if (chapter.downloaded) files.list(chapter).ifEmpty { null }?.let { saved -> return@io saved.map { PageRef("", "") } }
+        source(row.source).pages(row, chapter)
     }
 
+    suspend fun next(chapter: Chapter): Chapter? =
+        chapters.next(chapter.mangaId, chapter.position, chapter.branch, chapter.number)
+
+    suspend fun previous(chapter: Chapter): Chapter? =
+        chapters.previous(chapter.mangaId, chapter.position, chapter.branch, chapter.number)
+
     /** Where "Continue" should land: the unfinished chapter, the one after it, or the very first. */
-    fun resumeTarget(list: List<Chapter>): Chapter? {
+    fun resumeTarget(all: List<Chapter>, branch: String?): Chapter? {
+        val list = if (branch == null) all else all.filter { it.branch == branch }.ifEmpty { all }
         val last = list.filter { it.lastReadAt > 0 }.maxByOrNull { it.lastReadAt }
             ?: return list.lastOrNull { !it.read } ?: list.lastOrNull()
         if (!last.read) return last
-        return list.lastOrNull { it.position < last.position } ?: last
+        return list.lastOrNull {
+            it.position < last.position && it.branch == last.branch && (last.number < 0 || it.number < 0 || it.number > last.number)
+        } ?: last
     }
 
-    suspend fun resumeTarget(mangaId: Long): Chapter? = resumeTarget(chapters.list(mangaId))
+    suspend fun resumeTarget(mangaId: Long): Chapter? = resumeTarget(chapters.list(mangaId), manga.get(mangaId)?.branch)
 
     private suspend fun <T> io(block: suspend () -> T): T = withContext(Dispatchers.IO) { block() }
 }

@@ -1,0 +1,11 @@
+name: Something is broken
+description: The app, or one of its sources
+body:
+  - type: textarea
+    attributes: { label: What happened, description: "For a source: its name, the title and the chapter" }
+    validations: { required: true }
+  - type: input
+    attributes: { label: Komanoki version }
+    validations: { required: true }
+  - type: input
+    attributes: { label: Device and Android version }

@@ -136,7 +136,7 @@ interface Source {
     /**
      * Get all the available chapters for a manga.
      *
-     * @since extensions-lib 1.6 (wammy fork only, superseded by [getMangaUpdate])
+     * @since extensions-lib 1.6 (superseded by [getMangaUpdate])
      * @param manga the manga to update.
      * @param context refresh context containing existing local state
      * @return the chapters for the manga.

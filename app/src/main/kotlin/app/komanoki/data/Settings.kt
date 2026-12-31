@@ -12,6 +12,19 @@ enum class ReaderMode(val label: String) {
     Auto("Auto"), LongStrip("Long strip"), LeftToRight("Left to right"), RightToLeft("Right to left"),
 }
 
+/** The smaller copies come from the wsrv.nl image service, so anything but [Original] is opt-in. */
+enum class Quality(val label: String, val hint: String) {
+    Original("Original", "Straight from the source"),
+    Adaptive("Adaptive", "Smaller images while the connection is slow"),
+    Saver("Data saver", "Always smaller images"),
+}
+
+enum class PageTint(val label: String) { None("None"), Warm("Warm"), Grey("Grey"), Invert("Invert") }
+
+enum class LibrarySort(val label: String) {
+    Recent("Recently read"), Updated("Latest chapter"), Unread("Most unread"), Title("Title"), Added("Date added"),
+}
+
 data class AppSettings(
     val theme: ThemeMode = ThemeMode.System,
     val dynamicColor: Boolean = true,
@@ -22,6 +35,17 @@ data class AppSettings(
     val twoPages: Boolean = true,
     val keepScreenOn: Boolean = true,
     val sourceId: Long = 80010001L,
+    val quality: Quality = Quality.Original,
+    val showAdult: Boolean = false,
+    val insights: Boolean = true,
+    val incognito: Boolean = false,
+    val wifiOnly: Boolean = true,
+    val downloadsPaused: Boolean = false,
+    val checkUpdates: Boolean = false,
+    val librarySort: LibrarySort = LibrarySort.Recent,
+    val dim: Float = 0f,
+    val tint: PageTint = PageTint.None,
+    val scrollSpeed: Float = 0.35f,
 )
 
 /** Small synchronous store, so the very first frame already has the right theme. */
@@ -42,6 +66,17 @@ class Settings(private val prefs: SharedPreferences) {
             putBoolean("twoPages", s.twoPages)
             putBoolean("screenOn", s.keepScreenOn)
             putLong("source", s.sourceId)
+            putString("quality", s.quality.name)
+            putBoolean("adult", s.showAdult)
+            putBoolean("insights", s.insights)
+            putBoolean("incognito", s.incognito)
+            putBoolean("wifiOnly", s.wifiOnly)
+            putBoolean("downloadsPaused", s.downloadsPaused)
+            putBoolean("checkUpdates", s.checkUpdates)
+            putString("librarySort", s.librarySort.name)
+            putFloat("dim", s.dim)
+            putString("tint", s.tint.name)
+            putFloat("scrollSpeed", s.scrollSpeed)
         }
     }
 
@@ -57,6 +92,17 @@ class Settings(private val prefs: SharedPreferences) {
             twoPages = prefs.getBoolean("twoPages", d.twoPages),
             keepScreenOn = prefs.getBoolean("screenOn", d.keepScreenOn),
             sourceId = prefs.getLong("source", d.sourceId),
+            quality = enumOr(prefs.getString("quality", null), d.quality),
+            showAdult = prefs.getBoolean("adult", d.showAdult),
+            insights = prefs.getBoolean("insights", d.insights),
+            incognito = prefs.getBoolean("incognito", d.incognito),
+            wifiOnly = prefs.getBoolean("wifiOnly", d.wifiOnly),
+            downloadsPaused = prefs.getBoolean("downloadsPaused", d.downloadsPaused),
+            checkUpdates = prefs.getBoolean("checkUpdates", d.checkUpdates),
+            librarySort = enumOr(prefs.getString("librarySort", null), d.librarySort),
+            dim = prefs.getFloat("dim", d.dim),
+            tint = enumOr(prefs.getString("tint", null), d.tint),
+            scrollSpeed = prefs.getFloat("scrollSpeed", d.scrollSpeed),
         )
     }
 }

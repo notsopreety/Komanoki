@@ -1,9 +1,19 @@
 Komanoki
+Copyright (C) 2026 the Komanoki contributors
 
-The :source module (networking, source API and built-in manga sources) is adapted from Wammy,
-which builds on the Mihon/Tachiyomi source API. Licensed under the Apache License 2.0, see LICENSE.
-Changes: novel sources, trackers, telemetry and the JavaScript engine were removed; network
-preferences were simplified; source enable/disable handling was extended.
+Komanoki is free software under the GNU General Public License, version 3 (see LICENSE).
+It includes and builds on work by others:
 
-Google Sans Flex is licensed under the SIL Open Font License 1.1, see LICENSE-GoogleSansFlex.txt.
-Material Symbols are licensed under the Apache License 2.0.
+- kotatsu-parsers-redo, GPL-3.0. Most sources come from this library.
+  https://github.com/Kotatsu-Redo/kotatsu-parsers-redo
+- The :source module contains third-party code under the Apache License 2.0, including the
+  source API from the Mihon and Tachiyomi projects. It has been modified for Komanoki: novel
+  sources, trackers, telemetry and a JavaScript engine were removed, network preferences were
+  simplified, and source handling was rewritten. See licenses/Apache-2.0.txt.
+- Google Sans Flex, SIL Open Font License 1.1. See licenses/OFL-GoogleSansFlex.txt.
+- Material Symbols by Google, Apache License 2.0.
+- Libraries fetched at build time (Jetpack Compose, OkHttp, Coil, Telephoto, MaterialKolor, jsoup and
+  others) keep their own licences.
+
+Title details and recommendations come from the AniList API. Komanoki is not affiliated with AniList
+or with any website it can read from.

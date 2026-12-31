@@ -30,7 +30,7 @@ import java.io.File
 import kotlin.math.abs
 
 /**
- * Manages native built-in sources (ported from Wammy, Apache-2.0).
+ * Manages the built-in sources. Third-party code under Apache-2.0, modified for this app.
  * Powers the core manga sources out of the box with zero APK installation required.
  */
 class BuiltinSourceManager(

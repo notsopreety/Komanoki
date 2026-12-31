@@ -1,7 +1,5 @@
 package app.komanoki.ui
 
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.platform.LocalDensity
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.ContentTransform
@@ -12,6 +10,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
@@ -30,6 +29,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavEntry
@@ -41,29 +43,50 @@ import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import androidx.navigation3.ui.NavDisplay
 import app.komanoki.R
+import app.komanoki.data.Library
 import app.komanoki.data.Manga
+import app.komanoki.data.Settings
 import app.komanoki.ui.components.LocalEntryScope
 import app.komanoki.ui.components.LocalSharedScope
 import app.komanoki.ui.components.Message
 import app.komanoki.ui.components.Symbol
 import app.komanoki.ui.detail.DetailScreen
+import app.komanoki.ui.detail.details
+import app.komanoki.ui.detail.similar
 import app.komanoki.ui.discover.DiscoverScreen
 import app.komanoki.ui.discover.SearchScreen
+import app.komanoki.ui.downloads.DownloadsScreen
 import app.komanoki.ui.history.HistoryScreen
 import app.komanoki.ui.library.LibraryScreen
 import app.komanoki.ui.reader.ReaderScreen
+import app.komanoki.ui.settings.AboutScreen
 import app.komanoki.ui.settings.SettingsScreen
+import app.komanoki.ui.settings.StatsScreen
+import app.komanoki.ui.sources.SourcesScreen
+import app.komanoki.work.Downloads
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
 
 @Serializable data object LibraryKey : NavKey
 @Serializable data object DiscoverKey : NavKey
 @Serializable data object HistoryKey : NavKey
 @Serializable data object SettingsKey : NavKey
+@Serializable data object SourcesKey : NavKey
+@Serializable data object DownloadsKey : NavKey
+@Serializable data object StatsKey : NavKey
+@Serializable data object AboutKey : NavKey
 @Serializable data class SearchKey(val query: String = "") : NavKey
 
 /** [origin] says which tile the cover flies from, and keeps keys unique between tabs. */
 @Serializable data class DetailKey(val id: Long, val tab: String, val origin: String) : NavKey
 @Serializable data class ReaderKey(val chapterId: Long, val seed: Int?) : NavKey
+
+/** Where a notification leads. */
+sealed interface Link {
+    data object Downloads : Link
+    data class Title(val id: Long) : Link
+}
 
 private enum class Tab(val key: NavKey, val label: String, @DrawableRes val icon: Int, @DrawableRes val active: Int) {
     Library(LibraryKey, "Library", R.drawable.ic_collections_bookmark, R.drawable.ic_collections_bookmark_fill),
@@ -75,11 +98,25 @@ private enum class Tab(val key: NavKey, val label: String, @DrawableRes val icon
 fun coverKey(origin: String, id: Long) = "cover-$origin-$id"
 
 @Composable
-fun Shell() {
+fun Shell(link: MutableStateFlow<Link?>) {
     var tab by rememberSaveable { mutableStateOf(Tab.Library) }
     val stacks = Tab.entries.associateWith { rememberNavBackStack(it.key) }
     val stack = stacks.getValue(tab)
     val activity = LocalActivity.current
+    val target by link.collectAsStateWithLifecycle()
+    LaunchedEffect(target) {
+        val to = target ?: return@LaunchedEffect
+        link.value = null
+        tab = Tab.Library
+        val library = stacks.getValue(Tab.Library)
+        while (library.size > 1) library.removeAt(library.lastIndex)
+        library.add(
+            when (to) {
+                Link.Downloads -> DownloadsKey
+                is Link.Title -> DetailKey(to.id, Tab.Library.name, "link")
+            },
+        )
+    }
 
     val adaptive = currentWindowAdaptiveInfoV2()
     val directive = calculatePaneScaffoldDirective(adaptive)
@@ -169,10 +206,10 @@ private fun tabEntries(tab: Tab, stack: NavBackStack<NavKey>): List<NavEntry<Nav
         ),
         entryProvider = entryProvider {
             entry<LibraryKey>(metadata = list) {
-                Scoped { LibraryScreen(open = ::open, read = ::read) }
+                Scoped { LibraryScreen(::open, ::read, downloads = { stack.add(DownloadsKey) }, search = { stack.add(SearchKey(it)) }) }
             }
             entry<DiscoverKey>(metadata = list) {
-                Scoped { DiscoverScreen(open = ::open, search = { stack.add(SearchKey()) }) }
+                Scoped { DiscoverScreen(open = ::open, search = { stack.add(SearchKey()) }, sources = { stack.add(SourcesKey) }) }
             }
             entry<SearchKey>(metadata = list) { key ->
                 Scoped { SearchScreen(key.query, open = ::open, back = ::back) }
@@ -180,12 +217,19 @@ private fun tabEntries(tab: Tab, stack: NavBackStack<NavKey>): List<NavEntry<Nav
             entry<HistoryKey>(metadata = list) {
                 Scoped { HistoryScreen(open = ::open, read = ::read) }
             }
-            entry<SettingsKey> { SettingsScreen() }
+            entry<SettingsKey> { SettingsScreen(go = { stack.add(it) }) }
+            entry<SourcesKey> { SourcesScreen(::back) }
+            entry<DownloadsKey>(metadata = list) { Scoped { DownloadsScreen(::open, ::back) } }
+            entry<StatsKey> { StatsScreen(::back) }
+            entry<AboutKey> { AboutScreen(::back) }
             entry<DetailKey>(metadata = detail) { key ->
                 Scoped {
-                    DetailScreen(key.id, coverKey(key.origin, key.id), read = ::read, back = ::back, search = {
-                        stack.add(SearchKey(it))
-                    })
+                    DetailScreen(
+                        key.id, coverKey(key.origin, key.id), read = ::read, back = ::back,
+                        search = { stack.add(SearchKey(it)) },
+                        // Similar titles stack, so Back returns to the one that led here.
+                        openSimilar = { stack.add(DetailKey(it.id, tab.name, "similar")) },
+                    )
                 }
             }
             entry<ReaderKey> { key -> ReaderScreen(key.chapterId, key.seed, back = ::back) }

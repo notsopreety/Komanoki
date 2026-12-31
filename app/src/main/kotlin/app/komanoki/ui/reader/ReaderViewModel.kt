@@ -1,9 +1,16 @@
 package app.komanoki.ui.reader
 
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.layout
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -14,18 +21,20 @@ import app.komanoki.data.ReaderMode
 import app.komanoki.data.enumOr
 import app.komanoki.data.friendly
 import app.komanoki.image.PageImage
-import eu.kanade.tachiyomi.source.model.Page
+import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
+import okio.buffer
 
 sealed interface PageState {
     data object Waiting : PageState
@@ -33,20 +42,33 @@ sealed interface PageState {
     data class Failed(val reason: String) : PageState
 }
 
-class ReaderPage(val index: Int, val image: PageImage, val source: Page) {
+class ReaderPage(val chapterId: Long, val index: Int, val image: PageImage) {
     var state by mutableStateOf<PageState>(PageState.Waiting)
+
+    /** 0 to 1 while arriving; 0 when the size is unknown. */
+    var progress by mutableFloatStateOf(0f)
+
+    /** What has arrived so far, for slow connections. */
+    var preview by mutableStateOf<ImageBitmap?>(null)
+
+    /** Height over width. Known from the first few kilobytes, so the layout settles before the image does. */
+    var ratio by mutableStateOf<Float?>(null)
+    val key get() = "$chapterId:$index"
 }
+
+/** One chapter in the flow. [next] is what follows it, or null at the end of the story. */
+@Immutable
+class Part(val chapter: Chapter, val pages: List<ReaderPage>, val next: Chapter?, val previous: Chapter?)
 
 @Immutable
 data class ReaderUi(
     val manga: Manga? = null,
-    val chapter: Chapter? = null,
-    val pages: List<ReaderPage> = emptyList(),
-    val hasPrevious: Boolean = false,
-    val next: Chapter? = null,
+    val parts: List<Part> = emptyList(),
     val mode: ReaderMode = ReaderMode.LongStrip,
     val loading: Boolean = true,
     val error: String? = null,
+    /** Why the following chapter could not be attached. */
+    val nextError: String? = null,
 )
 
 class ReaderViewModel(
@@ -56,55 +78,58 @@ class ReaderViewModel(
 ) : ViewModel() {
     val ui = MutableStateFlow(ReaderUi())
 
-    /** Reading position. Held outside [ui] so turning a page does not recompose the whole reader. */
-    var page by mutableStateOf(0)
+    /** Held outside [ui] so turning a page does not recompose the whole reader. */
+    var current by mutableStateOf<ReaderPage?>(null)
         private set
+    val part: Part? get() = current?.let { page -> ui.value.parts.firstOrNull { it.chapter.id == page.chapterId } }
 
     private val chapterDao = c.db.chapters()
-    private var pageScope = newPageScope()
-    private val jobs = HashMap<Int, Job>()
-    private val gate = Semaphore(3)
-    private val ahead = if (c.lowRam) 3 else 6
+    private val jobs = HashMap<ReaderPage, Job>()
     private var saveJob: Job? = null
     private var openJob: Job? = null
+    private var nextJob: Job? = null
+
+    private val seen = HashSet<String>()
+    private var newPages = 0
+    private var seconds = 0
+    private var lastTurn = System.currentTimeMillis()
 
     init {
-        load(saved["chapter"] ?: initialChapter)
+        open(saved["chapter"] ?: initialChapter)
+        // Pages that gave up while offline start again by themselves.
+        viewModelScope.launch {
+            c.net.online.drop(1).filter { it }.collect {
+                flow().forEach { if (it.state is PageState.Failed) it.state = PageState.Waiting }
+                pump()
+            }
+        }
     }
 
-    private fun newPageScope() = CoroutineScope(viewModelScope.coroutineContext + SupervisorJob(viewModelScope.coroutineContext.job))
+    fun reopen() {
+        saved.get<Long>("chapter")?.let { open(it) }
+    }
 
-    fun load(chapterId: Long, fromStart: Boolean = false) {
-        saveNow()
+    fun open(chapterId: Long, fromStart: Boolean = false) {
+        save()
         saved["chapter"] = chapterId
-        pageScope.cancel()
-        pageScope = newPageScope()
+        jobs.values.forEach { it.cancel() }
         jobs.clear()
         openJob?.cancel()
-        ui.update { it.copy(pages = emptyList(), loading = true, error = null) }
+        nextJob?.cancel()
+        current = null
+        ui.update { it.copy(parts = emptyList(), loading = true, error = null, nextError = null) }
         openJob = viewModelScope.launch {
             try {
                 val chapter = chapterDao.get(chapterId) ?: error("This chapter is no longer listed")
                 val manga = c.db.manga().get(chapter.mangaId) ?: error("This title is no longer stored")
-                ui.update {
-                    it.copy(manga = manga, chapter = chapter, mode = resolveMode(manga))
-                }
-                val list = c.library.pages(manga, chapter)
-                if (list.isEmpty()) error("The source returned no pages for this chapter")
-                val pages = list.mapIndexed { i, p ->
-                    ReaderPage(i, PageImage(manga.source, chapter.id, i, p.url, p.imageUrl), p)
-                }
-                val start = if (fromStart || chapter.read) 0 else chapter.lastPage.coerceIn(0, pages.lastIndex)
-                page = start
-                ui.update {
-                    it.copy(
-                        pages = pages, loading = false,
-                        next = chapterDao.next(manga.id, chapter.position),
-                        hasPrevious = chapterDao.previous(manga.id, chapter.position) != null,
-                    )
-                }
-                c.db.manga().touch(manga.id, System.currentTimeMillis())
-                onPage(start)
+                ui.update { it.copy(manga = manga, mode = resolveMode(manga)) }
+                val part = load(manga, chapter)
+                val start = if (fromStart || chapter.read) 0 else chapter.lastPage.coerceIn(0, part.pages.lastIndex)
+                current = part.pages[start]
+                ui.update { it.copy(parts = listOf(part), loading = false) }
+                if (!c.settings.state.value.incognito) c.db.manga().touch(manga.id, System.currentTimeMillis())
+                c.db.manga().clearNew(manga.id)
+                onPage(part.pages[start])
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -113,54 +138,146 @@ class ReaderViewModel(
         }
     }
 
-    /** Called with the page under the reader's eyes; loads it first, then its neighbours. */
-    fun onPage(index: Int) {
-        val pages = ui.value.pages
-        if (pages.isEmpty()) return
-        page = index.coerceIn(0, pages.lastIndex)
-        val window = listOf(page) + (page + 1..page + ahead) + (page - 1)
-        // Drop queued work far from here, for example after a jump with the slider.
-        jobs.entries.removeAll { (i, job) ->
-            (i !in window && job.isActive).also { if (it) job.cancel() }
-        }
-        window.filter { it in pages.indices }.forEach { fetch(pages[it]) }
-        saveJob?.cancel()
-        saveJob = viewModelScope.launch {
-            kotlinx.coroutines.delay(600)
-            save()
-        }
+    private suspend fun load(manga: Manga, chapter: Chapter): Part {
+        val pages = c.library.pages(manga, chapter)
+        if (pages.isEmpty()) error("The source returned no pages for this chapter")
+        return Part(
+            chapter,
+            pages.mapIndexed { i, p ->
+                ReaderPage(chapter.id, i, PageImage(manga.source, manga.id, chapter.id, i, p.url, p.imageUrl))
+            },
+            c.library.next(chapter), c.library.previous(chapter),
+        )
     }
 
-    fun retry(page: ReaderPage) {
-        page.state = PageState.Waiting
-        jobs.remove(page.index)
-        fetch(page)
-    }
-
-    private fun fetch(page: ReaderPage) {
-        if (page.state !is PageState.Waiting || jobs[page.index]?.isActive == true) return
-        jobs[page.index] = pageScope.launch {
-            gate.withPermit {
-                page.state = try {
-                    val (w, h) = c.images.measure(page.image, page.source)
-                    PageState.Ready(w, h)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    PageState.Failed(e.friendly())
-                }
+    /** Attaches the next chapter before the reader gets there, so the story never stops at a chapter break. */
+    fun attachNext() {
+        val last = ui.value.parts.lastOrNull() ?: return
+        val next = last.next ?: return
+        val manga = ui.value.manga ?: return
+        if (nextJob?.isActive == true) return
+        ui.update { it.copy(nextError = null) }
+        nextJob = viewModelScope.launch {
+            try {
+                val part = load(manga, chapterDao.get(next.id) ?: next)
+                ui.update { it.copy(parts = it.parts + part) }
+                pump()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ui.update { it.copy(nextError = e.friendly()) }
             }
         }
     }
 
-    fun next() = ui.value.next?.let { load(it.id, fromStart = true) }
+    private fun flow(): List<ReaderPage> = ui.value.parts.flatMap { it.pages }
 
-    fun previous() {
-        val chapter = ui.value.chapter ?: return
-        viewModelScope.launch {
-            chapterDao.previous(chapter.mangaId, chapter.position)?.let { load(it.id, fromStart = true) }
+    /** Called with the page under the reader's eyes. */
+    fun onPage(page: ReaderPage) {
+        val before = part
+        current = page
+        val now = part ?: return
+        count(page)
+        if (before != null && before !== now) {
+            saved["chapter"] = now.chapter.id
+            val forward = ui.value.parts.indexOf(before) < ui.value.parts.indexOf(now)
+            // Scrolled past the end: the last page may never have been the centre one.
+            store(before, if (forward) before.pages.lastIndex else 0, finished = forward)
+        }
+        if (now === ui.value.parts.last() && page.index >= now.pages.size - ATTACH_AT && ui.value.nextError == null) attachNext()
+        pump()
+        saveJob?.cancel()
+        saveJob = viewModelScope.launch {
+            delay(600)
+            save()
         }
     }
+
+    /**
+     * Decides what to load. The page being read always goes first, then the ones after it in order,
+     * as far ahead as makes sense for the connection. Interrupted pages keep what they have.
+     */
+    private fun pump() {
+        val here = current ?: return
+        val pages = flow()
+        val at = pages.indexOf(here)
+        if (at < 0) return
+        val wanted = (listOf(at) + (at + 1..at + ahead()) + (at - 1)).filter { it in pages.indices }.map { pages[it] }
+        jobs.entries.removeAll { (page, job) -> (page !in wanted || !job.isActive).also { if (it) job.cancel() } }
+        val lanes = lanes()
+        for (page in wanted) {
+            if (page.state !is PageState.Waiting || page in jobs) continue
+            if (jobs.size >= lanes) {
+                if (page !== here) break
+                // Make room for the page on screen by dropping the one needed last.
+                jobs.keys.maxByOrNull { kotlin.math.abs(pages.indexOf(it) - at) }?.let { jobs.remove(it)?.cancel() }
+            }
+            jobs[page] = viewModelScope.launch { fetch(page) }
+        }
+    }
+
+    /** A slow line gets a deeper buffer and fewer parallel transfers, so whole pages finish sooner. */
+    private fun ahead() = when {
+        c.net.slow -> 12
+        c.net.metered -> 6
+        else -> 10
+    }
+
+    private fun lanes() = when {
+        c.net.speed == 0L -> 3
+        c.net.speed < 80_000 -> 1
+        c.net.slow -> 2
+        c.lowRam -> 3
+        else -> 5
+    }
+
+    private suspend fun fetch(page: ReaderPage) {
+        var lastLook = System.currentTimeMillis()
+        val looks = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+        val watcher = viewModelScope.launch {
+            for (x in looks) {
+                val p = c.images.preview(page.image) ?: continue
+                page.ratio = p.height / p.width.toFloat()
+                // Only what is near the screen is worth the memory.
+                if (near(page)) page.preview = p.bitmap.asImageBitmap()
+            }
+        }
+        page.state = try {
+            val (w, h) = c.images.measure(page.image) { received, total ->
+                if (total > 0) page.progress = received / total.toFloat()
+                val now = System.currentTimeMillis()
+                if (now - lastLook > 700 && (page.ratio == null || near(page))) {
+                    lastLook = now
+                    looks.trySend(Unit)
+                }
+            }
+            page.ratio = h / w.toFloat()
+            PageState.Ready(w, h)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            PageState.Failed(e.friendly())
+        } finally {
+            watcher.cancel()
+            page.preview = null
+        }
+        jobs.remove(page)
+        pump()
+    }
+
+    private fun near(page: ReaderPage): Boolean {
+        val here = current ?: return false
+        return page.chapterId == here.chapterId && page.index - here.index in -1..2
+    }
+
+    fun retry(page: ReaderPage) {
+        page.state = PageState.Waiting
+        page.progress = 0f
+        pump()
+    }
+
+    fun next() = part?.next?.let { open(it.id, fromStart = true) }
+    fun previous() = part?.previous?.let { open(it.id, fromStart = true) }
 
     fun setMode(mode: ReaderMode) {
         val manga = ui.value.manga ?: return
@@ -175,40 +292,46 @@ class ReaderViewModel(
         val wanted = if (own != ReaderMode.Auto) own else c.settings.state.value.readerMode
         if (wanted != ReaderMode.Auto) return wanted
         val hints = manga.genres.map { it.lowercase() }
+        val source = c.catalogs.info(manga.source)
         return when {
-            manga.source == WEBTOONS -> ReaderMode.LongStrip
-            hints.any { it in StripHints } -> ReaderMode.LongStrip
-            hints.any { it == "manga" || it == "japanese" } || manga.source == MANGADEX -> ReaderMode.RightToLeft
+            hints.any { it in StripHints } || source?.kind in StripKinds || source?.name == "Webtoons" -> ReaderMode.LongStrip
+            hints.any { it == "manga" || it == "japanese" } || source?.name == "MangaDex" -> ReaderMode.RightToLeft
             else -> ReaderMode.LongStrip
         }
     }
 
-    private suspend fun save() {
-        val state = ui.value
-        val chapter = state.chapter ?: return
-        val count = state.pages.size
-        if (count == 0) return
-        chapterDao.saveProgress(chapter.id, page, count, page >= count - 1, System.currentTimeMillis())
+    private fun count(page: ReaderPage) {
+        val now = System.currentTimeMillis()
+        // A page left open while making tea should not count as an hour of reading.
+        seconds += ((now - lastTurn) / 1000).coerceIn(0, 60).toInt()
+        lastTurn = now
+        if (seen.add(page.key)) newPages++
     }
 
-    private fun saveNow() {
-        val state = ui.value
-        val chapter = state.chapter ?: return
-        val count = state.pages.size
-        val at = page
-        if (count == 0) return
+    private fun save() {
+        val page = current ?: return
+        val part = part ?: return
+        store(part, page.index, page.index >= part.pages.lastIndex)
+    }
+
+    private fun store(part: Part, index: Int, finished: Boolean) {
         saveJob?.cancel()
-        // The app scope lets this finish even though the screen is going away.
+        if (c.settings.state.value.incognito) return
+        val pages = newPages.also { newPages = 0 }
+        val time = seconds.also { seconds = 0 }
+        // The app scope lets this finish even when the screen is going away.
         c.scope.launch {
-            chapterDao.saveProgress(chapter.id, at, count, at >= count - 1, System.currentTimeMillis())
+            val now = System.currentTimeMillis()
+            chapterDao.saveProgress(part.chapter.id, index, part.pages.size, finished, now)
+            if (pages > 0 || time > 0) c.db.stats().add(java.time.LocalDate.now().toEpochDay(), pages, time)
         }
     }
 
-    override fun onCleared() = saveNow()
+    override fun onCleared() = save()
 
     private companion object {
-        const val MANGADEX = 80010001L
-        const val WEBTOONS = 80010015L
+        const val ATTACH_AT = 5
+        val StripKinds = setOf("Manhwa", "Manhua")
         val StripHints = setOf("long strip", "webtoon", "webtoons", "manhwa", "manhua", "web comic", "full color")
     }
 }
