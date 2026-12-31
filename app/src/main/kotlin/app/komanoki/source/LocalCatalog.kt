@@ -104,7 +104,7 @@ class LocalCatalog(app: Context, private val novels: Boolean) : Catalog {
             var books = 0
             val comics = HashMap<String, File>()
             uris.forEach { uri ->
-                val name = app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "Book"
+                val name = app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "Book"
                 val temp = File(app.cacheDir, "import")
                 app.contentResolver.openInputStream(uri)!!.use { input -> temp.outputStream().use(input::copyTo) }
                 val epub = runCatching { ZipFile(temp).use { it.getEntry("META-INF/container.xml") != null } }.getOrElse { temp.delete(); error("$name is not an EPUB, CBZ or ZIP file") }

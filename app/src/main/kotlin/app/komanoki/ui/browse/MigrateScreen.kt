@@ -142,8 +142,8 @@ fun MigrateScreen(ids: List<Long>, go: Go) {
     SubPage(
         if (rows.size == 1) "Move title" else "Move ${rows.size} titles", go.back,
         floating = {
-            if (!started) ExtendedFloatingActionButton(onClick = { if (chosen.isNotEmpty()) vm.start() }, icon = { Symbol(R.drawable.ic_search) }, text = { Text("Find matches") })
-            else if (ready > 1) ExtendedFloatingActionButton(onClick = { all = true }, icon = { Symbol(R.drawable.ic_done_all) }, text = { Text("Move all $ready") })
+            if (!started) ExtendedFloatingActionButton(onClick = { if (chosen.isNotEmpty()) vm.start() }, icon = { Symbol(R.drawable.ic_search, "Find matches") }, text = { Text("Find matches") })
+            else if (ready > 1) ExtendedFloatingActionButton(onClick = { all = true }, icon = { Symbol(R.drawable.ic_done_all, "Move all $ready") }, text = { Text("Move all $ready") })
         },
     ) {
         if (!started) {

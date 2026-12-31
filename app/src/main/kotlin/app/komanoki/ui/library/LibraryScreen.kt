@@ -454,7 +454,7 @@ fun CategoriesScreen(back: () -> Unit) {
     val rows = list.filter { it.category.parent == 0L }.flatMap { top -> listOf(top) + list.filter { it.category.parent == top.category.id } }
     SubPage(
         "Shelves", back,
-        floating = { ExtendedFloatingActionButton(onClick = { add = 0 }, icon = { Symbol(R.drawable.ic_add) }, text = { Text("New shelf") }) },
+        floating = { ExtendedFloatingActionButton(onClick = { add = 0 }, icon = { Symbol(R.drawable.ic_add, "New shelf") }, text = { Text("New shelf") }) },
     ) {
         if (rows.isEmpty()) item { Message(R.drawable.ic_label, "No shelves yet", "Shelves become tabs in your library. A title can be on several, and shelves can hold smaller ones.") }
         itemsIndexed(rows, key = { _, r -> r.category.id }) { i, r ->

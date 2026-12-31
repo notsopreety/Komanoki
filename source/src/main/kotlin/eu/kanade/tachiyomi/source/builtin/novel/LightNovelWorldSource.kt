@@ -116,7 +116,8 @@ class LightNovelWorldSource(
                 doc.select(".item span.s1:contains(Completed), .item:contains(Completed)").isNotEmpty() -> SManga.COMPLETED
                 else -> SManga.ONGOING
             }
-            thumbnail_url = doc.selectFirst(".pic img, .book img, img[fetchpriority='high']")?.let { img ->
+            // The theme swaps a placeholder in for the real cover, which the page still names for link previews.
+            thumbnail_url = doc.selectFirst("meta[property=og:image]")?.attr("content")?.takeIf { it.isNotBlank() } ?: doc.selectFirst(".pic img, .book img, img[fetchpriority='high']")?.let { img ->
                 img.attr("data-src").ifBlank { img.attr("src") }
             }?.let { resolveUrl(it) }
 

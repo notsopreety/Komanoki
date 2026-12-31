@@ -184,8 +184,14 @@ fun MangaTile(
 
 @Composable
 fun SourceIcon(info: SourceInfo, modifier: Modifier = Modifier) {
-    if (info.icon != null) AsyncImage(info.icon, null, modifier.clip(MaterialTheme.shapes.medium), contentScale = ContentScale.Crop)
-    else SourceIcon(info.id, info.name, modifier)
+    if (info.icon != null) BroughtIcon(info.icon, modifier) else SourceIcon(info.id, info.name, modifier)
+}
+
+/** An icon that came with an extension: a drawable from its package, or an address. */
+@Composable
+fun BroughtIcon(icon: Any?, modifier: Modifier = Modifier) {
+    val shaped = modifier.clip(MaterialTheme.shapes.medium)
+    if (icon is String) Artwork(0, icon, shaped) else AsyncImage(icon, null, shaped, contentScale = ContentScale.Crop)
 }
 
 @Composable

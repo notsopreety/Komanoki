@@ -1,5 +1,6 @@
 package app.komanoki.ui.home
 
+import androidx.core.content.edit
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -152,6 +153,11 @@ class HomeViewModel(private val c: Container) : ViewModel() {
     val feed = MutableStateFlow(Feed.Latest)
 
     private var page = 0
+    private var shown = ""
+
+    private suspend fun remembered(key: String): List<Manga> = c.searches.getString(key, null)?.split(',')?.mapNotNull { it.toLongOrNull()?.let { id -> c.db.manga().get(id) } }.orEmpty()
+    private fun remember(key: String, list: List<Manga>) = c.searches.edit { putString(key, list.take(30).joinToString(",") { it.id.toString() }) }
+
     private var job: Job? = null
     private var heroJob: Job? = null
     private var open = emptyList<SourceInfo>()
@@ -174,9 +180,19 @@ class HomeViewModel(private val c: Container) : ViewModel() {
         job?.cancel()
         page = 0
         open = sources()
-        ui.update { it.copy(items = emptyList(), loading = false, more = open.isNotEmpty(), failed = emptyList()) }
-        more()
-        loadHero()
+        val mode = "${c.settings.state.value.homeNovels}-${feed.value}"
+        viewModelScope.launch {
+            // What was here last time, so the page is never empty while a slow line works on the news.
+            if (mode != shown) {
+                shown = mode
+                val sourceIds = open.mapTo(HashSet()) { it.id }
+                val old = remembered("feed-$mode").filter { it.source in sourceIds }
+                ui.update { it.copy(items = old, hero = remembered("hero-${c.settings.state.value.homeNovels}").filter { m -> m.source in sourceIds }) }
+            }
+            ui.update { it.copy(loading = false, more = open.isNotEmpty(), failed = emptyList()) }
+            more()
+            loadHero()
+        }
     }
 
     fun more() {
@@ -191,11 +207,12 @@ class HomeViewModel(private val c: Container) : ViewModel() {
             val rows = ConcurrentHashMap<Long, List<Manga>>()
             val finished = ConcurrentHashMap.newKeySet<Long>()
             val broken = ConcurrentHashMap.newKeySet<String>()
-            val start = ui.value.items
+            val kept = turn == 1 && ui.value.items.isNotEmpty()
+            val start = if (turn == 1) emptyList() else ui.value.items
             // Show what has arrived a few times on the way: a slow source must not hold up the fast ones.
             fun publish() {
                 val woven = weave(open.mapNotNull { rows[it.id] }).filter { adult || !it.adult }
-                ui.update { it.copy(items = (start + woven).distinctBy(Manga::id)) }
+                if (start.isNotEmpty() || woven.isNotEmpty()) ui.update { it.copy(items = (start + woven).distinctBy(Manga::id)) }
             }
             coroutineScope {
                 open.forEach { source ->
@@ -216,12 +233,13 @@ class HomeViewModel(private val c: Container) : ViewModel() {
                             }
                         }
                         // Only the first page fills in gradually; later ones must not reorder under the finger.
-                        if (turn == 1) publish()
+                        if (turn == 1 && !kept) publish()
                     }
                 }
             }
             publish()
             page = turn
+            if (turn == 1) remember("feed-${c.settings.state.value.homeNovels}-${feed.value}", ui.value.items)
             open = open.filterNot { it.id in finished }
             ui.update { it.copy(loading = false, more = open.isNotEmpty() && it.items.size > start.size, failed = (it.failed + broken).distinct()) }
         }
@@ -229,13 +247,25 @@ class HomeViewModel(private val c: Container) : ViewModel() {
 
     private fun loadHero() {
         heroJob?.cancel()
-        ui.update { it.copy(hero = emptyList()) }
         heroJob = viewModelScope.launch {
-            val picks = sources().take(4).map { source ->
-                async { runCatching { withTimeout(15_000) { c.library.list(source.id, Query(Sort.Popular), 1, 0).items } }.getOrDefault(emptyList()) }
-            }.awaitAll()
+            val novels = c.settings.state.value.homeNovels
             val adult = c.settings.state.value.showAdult
-            ui.update { it.copy(hero = weave(picks).filter { m -> m.cover != null && (adult || !m.adult) }.distinctBy { m -> m.title.lowercase() }.take(8)) }
+            val found = arrayOfNulls<List<Manga>>(4)
+            fun pick() = weave(found.filterNotNull()).filter { m -> m.cover != null && (adult || !m.adult) }.distinctBy { m -> m.title.lowercase() }.take(8)
+            val empty = ui.value.hero.isEmpty()
+            coroutineScope {
+                sources().take(4).forEachIndexed { i, source ->
+                    launch {
+                        found[i] = runCatching { withTimeout(15_000) { c.library.list(source.id, Query(Sort.Popular), 1, 0).items } }.getOrNull()
+                        if (empty && ui.value.hero.isEmpty()) ui.update { it.copy(hero = pick()) }
+                    }
+                }
+            }
+            val fresh = pick()
+            if (fresh.isNotEmpty()) {
+                ui.update { it.copy(hero = fresh) }
+                remember("hero-$novels", fresh)
+            }
         }
     }
 

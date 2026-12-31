@@ -294,12 +294,12 @@ private fun Dock(tab: Tab, canResume: Boolean, choose: (Tab) -> Unit, resume: ()
     CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.15f))) {
         Box(
             Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to surface.copy(alpha = 0f), 0.7f to surface.copy(alpha = 0.9f)))
-                .navigationBarsPadding().padding(12.dp, 12.dp, 12.dp, 8.dp),
+                .navigationBarsPadding().padding(8.dp, 12.dp, 8.dp, 8.dp),
             Alignment.Center,
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Surface(shape = CircleShape, color = scheme.surfaceContainerHighest, shadowElevation = 6.dp) {
-                    Row(Modifier.height(64.dp).padding(horizontal = 8.dp), Arrangement.spacedBy(2.dp), Alignment.CenterVertically) {
+                Surface(Modifier.weight(1f, fill = false), shape = CircleShape, color = scheme.surfaceContainerHighest, shadowElevation = 6.dp) {
+                    Row(Modifier.height(64.dp).padding(horizontal = 6.dp), Arrangement.spacedBy(0.dp), Alignment.CenterVertically) {
                         Tab.entries.forEach { t -> DockItem(t, t == tab) { choose(t) } }
                     }
                 }
@@ -323,12 +323,12 @@ private fun DockItem(tab: Tab, on: Boolean, onClick: () -> Unit) {
         selected = on, onClick = onClick, shape = CircleShape, color = back, contentColor = ink,
         modifier = Modifier.height(48.dp).semantics { role = Role.Tab },
     ) {
-        Row(Modifier.padding(horizontal = 12.dp).widthIn(min = 24.dp), Arrangement.Center, Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = 8.dp).widthIn(min = 24.dp), Arrangement.Center, Alignment.CenterVertically) {
             Symbol(if (on) tab.active else tab.icon, if (on) null else tab.label)
             AnimatedVisibility(
                 on, enter = expandHorizontally(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
                 exit = shrinkHorizontally(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
-            ) { Text(tab.label, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelLargeEmphasized, maxLines = 1, softWrap = false) }
+            ) { Text(tab.label, Modifier.padding(start = 4.dp, end = 4.dp), style = MaterialTheme.typography.labelLargeEmphasized, maxLines = 1, softWrap = false) }
         }
     }
 }

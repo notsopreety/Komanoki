@@ -452,6 +452,7 @@ fun DetailScreen(id: Long, sharedKey: String, go: Go) {
                             state.manga, tracks.size, save = {
                                 vm.setSaved(it)
                                 if (it && categories.isNotEmpty()) sheet = Sheet.Shelves
+                                else if (it && app.container.settings.state.value.trackOnAdd && app.container.trackers.accounts.value.isNotEmpty() && tracks.isEmpty()) sheet = Sheet.Track
                             },
                             track = { sheet = Sheet.Track }, web = { scope.launch { vm.webUrl(state.manga)?.let { go.to(WebKey(it, state.manga.source)) } } }, notes = { sheet = Sheet.Notes },
                         )

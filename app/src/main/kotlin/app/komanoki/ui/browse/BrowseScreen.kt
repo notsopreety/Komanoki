@@ -1,5 +1,6 @@
 package app.komanoki.ui.browse
 
+import app.komanoki.ui.components.BroughtIcon
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -249,14 +250,14 @@ private fun ExtensionList(go: Go, snackbar: SnackbarHostState) {
             installed.forEachIndexed { i, e ->
                 Line(
                     e.name, i, installed.size, body = "${languageName(e.lang)} · ${e.versionName}" + if (e.sources.size > 1) " · ${e.sources.size} sources" else "",
-                    lead = { AsyncImage(e.icon, null, Modifier.size(40.dp).clip(MaterialTheme.shapes.medium)) },
+                    lead = { BroughtIcon(e.icon, Modifier.size(40.dp)) },
                     trail = { Tool(R.drawable.ic_settings, "About ${e.name}") { go.to(ExtensionKey(e.pkg)) } },
                 ) { e.sources.firstOrNull { x -> c.catalogs.enabled.value.any { it.id == x.id } }.let { first -> if (first != null) go.to(SourceKey(first.id)) else go.to(ExtensionKey(e.pkg)) } }
             }
             mine.forEachIndexed { i, p ->
                 Line(
                     p.name, i, mine.size, body = "${languageName(p.lang)} · ${p.version}",
-                    lead = { AsyncImage(p.iconUrl, null, Modifier.size(40.dp).clip(MaterialTheme.shapes.medium)) },
+                    lead = { BroughtIcon(p.iconUrl, Modifier.size(40.dp)) },
                     trail = { Tool(R.drawable.ic_delete, "Remove ${p.name}") { c.plugins.pluginOf(p.id)?.let { c.plugins.uninstall(it.id) } } },
                 ) { go.to(SourceKey(p.id)) }
             }
@@ -301,12 +302,12 @@ private fun ExtensionList(go: Go, snackbar: SnackbarHostState) {
     }
 }
 
-private const val LIMIT = 60
+private const val LIMIT = 40
 
 @Composable
 private fun OfferLine(o: Offer, i: Int, n: Int, progress: Float?, action: String, onClick: () -> Unit) = Line(
     o.name, i, n, body = listOf(languageName(o.lang), o.versionName, o.store.name).joinToString(" · "),
-    lead = { AsyncImage(o.icon, null, Modifier.size(40.dp).clip(MaterialTheme.shapes.medium)) },
+    lead = { BroughtIcon(o.icon, Modifier.size(40.dp)) },
     trail = {
         if (progress != null) CircularWavyProgressIndicator({ progress }, Modifier.size(32.dp))
         else Tool(R.drawable.ic_download, "$action ${o.name}", onClick = onClick)
@@ -317,7 +318,7 @@ private fun OfferLine(o: Offer, i: Int, n: Int, progress: Float?, action: String
 @Composable
 private fun PluginLine(p: JsPlugin, i: Int, n: Int, busy: Boolean, action: String, onClick: () -> Unit) = Line(
     p.name, i, n, body = listOf(languageName(p.langCode()), p.version, p.site.substringAfter("://")).joinToString(" · "),
-    lead = { AsyncImage(p.iconUrl, null, Modifier.size(40.dp).clip(MaterialTheme.shapes.medium)) },
+    lead = { BroughtIcon(p.iconUrl, Modifier.size(40.dp)) },
     trail = { if (busy) LoadingIndicator(Modifier.size(32.dp)) else Tool(R.drawable.ic_download, "$action ${p.name}", onClick = onClick) },
     onClick = onClick,
 )
@@ -418,7 +419,7 @@ fun ExtensionScreen(pkg: String, go: Go) {
     SubPage(e.name, go.back, { Tool(R.drawable.ic_delete, "Uninstall") { remove = true } }) {
         item {
             Column(Modifier.fillMaxWidth().padding(vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                AsyncImage(e.icon, null, Modifier.size(96.dp).clip(MaterialTheme.shapes.extraLarge))
+                BroughtIcon(e.icon, Modifier.size(96.dp))
                 Text(e.name, Modifier.padding(top = 16.dp), style = MaterialTheme.typography.headlineSmallEmphasized)
                 Row(Modifier.padding(top = 10.dp), Arrangement.spacedBy(6.dp)) {
                     Pill(e.versionName)
