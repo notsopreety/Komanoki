@@ -28,7 +28,9 @@ dependencies {
     implementation(libs.androidx.preference)
     implementation(libs.serialization.okio)
     implementation(libs.okhttp.doh)
-    implementation(libs.okhttp.brotli)
+    // Extensions are compiled against these too.
+    api(libs.okhttp.brotli)
+    api(libs.okhttp.zstd)
     implementation(libs.jsoup)
     api(libs.serialization.json)
     api(libs.quickjs)

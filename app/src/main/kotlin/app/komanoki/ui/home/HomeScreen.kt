@@ -1,5 +1,8 @@
 package app.komanoki.ui.home
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.animation.togetherWith
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.foundation.lazy.grid.items
@@ -410,12 +413,11 @@ private fun Hero(items: List<Manga>, pager: PagerState, open: (Manga) -> Unit, s
                     scaleY = scale
                     rotationZ = -away.coerceIn(-1f, 1f) * 4f
                     alpha = 1f - 0.45f * away.absoluteValue.coerceAtMost(1f)
-                },
+                }.clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Open") { open(item) }.semantics { contentDescription = item.title },
                 Alignment.Center,
             ) {
                 CoverImage(
-                    item, Modifier.sharedCover(coverKey("hero", item.id)).aspectRatio(0.7f).clip(MaterialTheme.shapes.extraLarge)
-                        .clickable(onClickLabel = "Open ${item.title}") { open(item) },
+                    item, Modifier.sharedCover(coverKey("hero", item.id)).aspectRatio(0.7f).clip(MaterialTheme.shapes.extraLarge),
                 )
             }
         }

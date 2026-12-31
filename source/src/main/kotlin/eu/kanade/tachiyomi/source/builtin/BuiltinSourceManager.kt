@@ -183,18 +183,18 @@ class BuiltinSourceManager(
         novel(80030001L, "FreeWebNovel", "https://freewebnovel.com"),
         novel(80030002L, "NovelFire", "https://novelfire.net"),
         novel(80030003L, "NovelBuddy", "https://novelbuddy.com"),
-        novel(80030004L, "Wuxia Box", "https://www.wuxiabox.com"),
-        novel(80030005L, "WuxiaClick", "https://wuxia.click"),
+        novel(80030004L, "Wuxia Box", "https://www.wuxiabox.com", works = true),
+        novel(80030005L, "WuxiaClick", "https://wuxia.click", works = true),
         novel(80030006L, "NovelCool", "https://novelcool.com"),
-        novel(80030007L, "Baka-Tsuki", "https://www.baka-tsuki.org"),
+        novel(80030007L, "Baka-Tsuki", "https://www.baka-tsuki.org", works = true),
         novel(80030008L, "MVLEMPYR", "https://www.mvlempyr.io"),
         novel(80030009L, "Novel Bin", "https://novelbin.com"),
         novel(80030010L, "Wuxiaworld", "https://wuxiaworld.site"),
-        novel(80030012L, "NovelFull", "https://novelfull.net"),
+        novel(80030012L, "NovelFull", "https://novelfull.net", works = true),
     )
 
-    private fun novel(id: Long, name: String, baseUrl: String) =
-        BuiltinSourceRecord(id, name, baseUrl, engineType = BuiltinEngineType.NOVEL)
+    private fun novel(id: Long, name: String, baseUrl: String, works: Boolean = false) =
+        BuiltinSourceRecord(id, name, baseUrl, engineType = BuiltinEngineType.NOVEL, isDefaultEnabled = works)
 
     private fun createNovel(record: BuiltinSourceRecord): CatalogueSource? = when (record.id) {
         80030001L -> FreeWebNovelSource(record.id, record.baseUrl)

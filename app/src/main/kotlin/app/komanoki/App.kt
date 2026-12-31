@@ -1,5 +1,8 @@
 package app.komanoki
 
+import eu.kanade.tachiyomi.network.JavaScriptEngine
+import kotlinx.serialization.protobuf.ProtoBuf
+import kotlinx.serialization.json.Json
 import android.app.Application
 import android.content.Context
 import android.net.Uri
@@ -136,6 +139,10 @@ class App : Application(), SingletonImageLoader.Factory {
         container = Container(this)
         // The extractors look these up through Injekt.
         Injekt.addSingleton<Application>(this)
+        Injekt.addSingleton<Context>(this)
+        Injekt.addSingletonFactory { Json { ignoreUnknownKeys = true; explicitNulls = false } }
+        Injekt.addSingletonFactory<ProtoBuf> { ProtoBuf }
+        Injekt.addSingletonFactory { JavaScriptEngine(this) }
         Injekt.addSingleton<RequestRateLimitPolicy>(
             RequestRateLimitPolicy { host ->
                 // MangaDex publishes a limit of about 5 requests per second; stay under it.

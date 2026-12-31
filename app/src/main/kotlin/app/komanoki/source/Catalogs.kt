@@ -105,7 +105,11 @@ class Catalogs(
 
     private val ids by lazy {
         val saved = prefs.getString(ENABLED, null)?.split(',')?.mapNotNull { it.toLongOrNull() }
-        MutableStateFlow(saved ?: (Defaults.mapNotNull { name -> fixed.firstOrNull { it.name == name && !it.broken }?.id }))
+        fun find(names: List<String>) = names.mapNotNull { name -> fixed.firstOrNull { it.name == name && !it.broken }?.id }
+        // Novels came in 0.3; people who had chosen their sources before get the tested ones once.
+        val late = if (saved != null && !prefs.getBoolean(NOVELS, false)) find(NovelDefaults) else emptyList()
+        prefs.edit { putBoolean(NOVELS, true) }
+        MutableStateFlow(((saved ?: find(Defaults + NovelDefaults)) + late).distinct())
     }
 
     /** In the order the user added them. */
@@ -158,9 +162,11 @@ class Catalogs(
             return live.getOrPut(id) { SourceCatalog(info, source) }
         }
         // It comes from an extension or a plugin; those load in the background after a start.
+        // Reading the list starts the collector that fills [live]; a background worker may be the first to ask.
+        all.value
         extensions.ready.await()
         plugins.ready.await()
-        repeat(20) {
+        repeat(60) {
             live[id]?.let { return it }
             delay(50)
         }
@@ -170,6 +176,8 @@ class Catalogs(
     companion object {
         private const val ENABLED = "enabled"
         private const val SEEN = "seen"
+        private const val NOVELS = "novels"
+        val NovelDefaults = listOf("NovelFull", "WuxiaClick", "Wuxia Box", "Baka-Tsuki")
         private val Dynamic = setOf(Origin.Extension, Origin.Plugin)
 
         val Defaults = listOf(
@@ -186,7 +194,7 @@ class Catalogs(
             "MangaEclipse", "MangaFire (English)", "MangaHubIO", "Mangakakalot", "MangaKatana", "MangaRead",
             "MangaSushi", "Mangataro", "Mangatellers", "MGRead (LikeManga)", "Mist Scans", "QToon (English)",
             "RackusReads", "ReadOnePiece", "Seinagi", "SetsuScans", "ShojoScans", "StoneScape", "VioletScans",
-            "Webtoons", "Webtoons English", "WeebCentral", "Yaksha Scans", "YakshaComics", "ZinManga.net",
+            "Webtoons", "Webtoons English", "WeebCentral", "Yaksha Scans", "YakshaComics", "NovelFull", "WuxiaClick", "Wuxia Box", "Baka-Tsuki", "ZinManga.net",
         )
 
         private fun String.plain() = lowercase().filter { it.isLetterOrDigit() }

@@ -131,7 +131,7 @@ class Stores(private val prefs: SharedPreferences, private val network: () -> Ne
 
     suspend fun add(address: String): Store {
         val url = address.trim().let { if (it.startsWith("http")) it else "https://$it" }.removeSuffix("/")
-        val candidates = if (url.endsWith(".json") || url.endsWith(".pb") || url.endsWith(".gz")) listOf(url) else listOf("$url/index.min.json", url)
+        val candidates = if (url.endsWith(".json") || url.endsWith(".pb") || url.endsWith(".gz")) listOfNotNull(url, "${url.substringBeforeLast('/')}/index.pb".takeIf { url.endsWith("/index.min.json") }) else listOf("$url/index.pb", "$url/index.min.json", url)
         var last: Exception? = null
         for (candidate in candidates) {
             try {

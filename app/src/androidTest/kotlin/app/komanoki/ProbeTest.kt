@@ -28,10 +28,11 @@ class ProbeTest {
         val shards = args.getString("shards", "1").toInt()
         val broken = args.getString("broken", "false").toBoolean()
         val limit = args.getString("limit", "35").toLong() * 1000
+        val novel = args.getString("novel", "false").toBoolean()
         val only = args.getString("only")?.split(';')?.toSet()
         val c = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as App).container
         val gate = Semaphore(args.getString("lanes", "24").toInt())
-        c.catalogs.all.filter { it.lang == lang && (broken || !it.broken) && !it.adult && (only == null || it.name in only) }
+        c.catalogs.all.value.filter { it.novel == novel && it.origin != app.komanoki.source.Origin.Local && it.lang == lang && (broken || !it.broken) && !it.adult && (only == null || it.name in only) }
             .filterIndexed { i, _ -> i % shards == shard }
             .forEach { info ->
                 launch(Dispatchers.IO) {
@@ -56,6 +57,11 @@ class ProbeTest {
         for (row in listing.items.take(3)) {
             val details = catalog.details(row)
             val chapter = details.chapters.lastOrNull() ?: continue
+            if (info.novel) {
+                val blocks = app.komanoki.novel.blocksOf(catalog.text(details.manga, chapter))
+                val words = blocks.filterIsInstance<app.komanoki.novel.Block.Words>().sumOf { it.text.length }
+                return if (words > 500) "OK|${listing.items.size} titles, ${details.chapters.size} chapters, ${blocks.size} paragraphs" else "FAIL|only $words letters of text"
+            }
             val page = catalog.pages(details.manga, chapter).firstOrNull() ?: continue
             catalog.open(page, catalog.resolve(page), 0).use { r ->
                 val head = r.body.source().apply { request(12) }.buffer.snapshot()
