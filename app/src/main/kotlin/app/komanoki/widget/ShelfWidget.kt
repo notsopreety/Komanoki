@@ -2,6 +2,10 @@ package app.komanoki.widget
 
 import android.content.Context
 import android.content.Intent
+import app.komanoki.R
+import androidx.glance.layout.size
+import androidx.glance.ColorFilter
+import androidx.compose.runtime.Composable
 import android.os.Build
 import android.graphics.Bitmap
 import androidx.compose.ui.unit.dp
@@ -74,6 +78,7 @@ class ShelfWidget : GlanceAppWidget() {
                         items(entries, { it.id }) { e ->
                             Column(GlanceModifier.fillMaxWidth().padding(4.dp).clickable(actionStartActivity(context.title(e.id)))) {
                                 if (e.cover != null) Image(ImageProvider(e.cover), e.title, GlanceModifier.fillMaxWidth().height(112.dp).cornerRadius(14.dp), ContentScale.Crop)
+                                else Blank(GlanceModifier.fillMaxWidth().height(112.dp).cornerRadius(14.dp))
                                 Text(if (e.fresh > 0) "${e.fresh} new" else e.title, style = TextStyle(if (e.fresh > 0) colors.primary else colors.onSurface, 12.sp, FontWeight.Medium), maxLines = 1)
                             }
                         }
@@ -86,6 +91,12 @@ class ShelfWidget : GlanceAppWidget() {
 
 class ShelfWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = ShelfWidget()
+}
+
+/** Keeps the place of a cover that is not there. */
+@Composable
+internal fun Blank(modifier: GlanceModifier) = Box(modifier.background(GlanceTheme.colors.secondaryContainer), Alignment.Center) {
+    Image(ImageProvider(R.drawable.ic_menu_book), null, GlanceModifier.size(24.dp), colorFilter = ColorFilter.tint(GlanceTheme.colors.onSecondaryContainer))
 }
 
 private suspend fun Context.cover(m: Manga, width: Int, height: Int): Bitmap? {

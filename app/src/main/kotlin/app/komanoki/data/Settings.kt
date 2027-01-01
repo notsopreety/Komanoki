@@ -72,7 +72,7 @@ enum class TapAction(val label: String, val icon: Int) {
 }
 
 /** How a page sits on the screen before it is zoomed. */
-enum class Fit(val label: String) { Whole("Whole page"), Width("Width"), Height("Height") }
+enum class Fit(val label: String) { Whole("Page"), Width("Width"), Height("Height") }
 
 enum class ReaderButton(val label: String, val icon: Int) {
     Bookmark("Bookmark page", R.drawable.ic_bookmark_add), Pages("All pages", R.drawable.ic_view_day), Roll("Scroll by itself", R.drawable.ic_swipe_down),

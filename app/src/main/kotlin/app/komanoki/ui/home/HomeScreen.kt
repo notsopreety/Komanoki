@@ -493,7 +493,8 @@ private fun Hero(items: List<Manga>, pager: PagerState, open: (Manga) -> Unit, s
             // A steady height: what follows must not jump as titles change.
             Column(Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 104.dp), Arrangement.Top, Alignment.CenterHorizontally) {
                 Text(m.title, style = MaterialTheme.typography.headlineSmallEmphasized, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val facts = m.genres.take(3).ifEmpty { listOfNotNull(m.state.takeIf { it != Status.Unknown }?.label, (m.author ?: c.catalogs.all.value.firstOrNull { it.id == m.source }?.name)?.takeIf { it.isNotBlank() }) }
+                val site = remember(m.source) { c.catalogs.info(m.source)?.name }
+                val facts = m.genres.take(3).ifEmpty { listOfNotNull(m.state.takeIf { it != Status.Unknown }?.label, (m.author ?: site)?.takeIf { it.isNotBlank() }) }
                 if (facts.isNotEmpty()) Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(6.dp)) { facts.forEach { Pill(it) } }
             }
         }

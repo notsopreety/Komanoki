@@ -92,7 +92,7 @@ class ReadingWidget : GlanceAppWidget() {
             LazyColumn {
                 items(entries, { it.id }) { e ->
                     Row(GlanceModifier.fillMaxWidth().padding(vertical = 4.dp).clickable(actionStartActivity(open(context, e))), verticalAlignment = Alignment.CenterVertically) {
-                        if (e.cover != null) Image(ImageProvider(e.cover), null, GlanceModifier.size(40.dp, 56.dp).cornerRadius(10.dp), ContentScale.Crop)
+                        if (e.cover != null) Image(ImageProvider(e.cover), null, GlanceModifier.size(40.dp, 56.dp).cornerRadius(10.dp), ContentScale.Crop) else Blank(GlanceModifier.size(40.dp, 56.dp).cornerRadius(10.dp))
                         Column(GlanceModifier.padding(start = 12.dp).defaultWeight()) {
                             Text(e.title, style = TextStyle(colors.onSurface, 14.sp, FontWeight.Medium), maxLines = 1)
                             Text(e.chapter, style = TextStyle(colors.onSurfaceVariant, 12.sp), maxLines = 1)
@@ -105,7 +105,7 @@ class ReadingWidget : GlanceAppWidget() {
 
     @Composable
     private fun Tile(e: Entry, modifier: GlanceModifier, small: Boolean) = Column(modifier, Alignment.Bottom) {
-        if (e.cover != null) Image(ImageProvider(e.cover), null, GlanceModifier.fillMaxWidth().defaultWeight().cornerRadius(14.dp), ContentScale.Crop)
+        if (e.cover != null) Image(ImageProvider(e.cover), null, GlanceModifier.fillMaxWidth().defaultWeight().cornerRadius(14.dp), ContentScale.Crop) else Blank(GlanceModifier.fillMaxWidth().defaultWeight().cornerRadius(14.dp))
         Text(e.title, GlanceModifier.padding(top = 6.dp), TextStyle(GlanceTheme.colors.onSurface, 13.sp, FontWeight.Medium), maxLines = if (small) 1 else 2)
     }
 
