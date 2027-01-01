@@ -79,7 +79,7 @@ class Catalogs(
         // A broken entry disappears when the other family has a working one for the same site.
         val working = parsers.filterNot { it.broken }.mapTo(HashSet()) { it.name.plain() }
         return (extra.map { it.info } + own.filterNot { it.broken && it.name.plain() in working } + parsers)
-            .map { if (it.lang == "en" && it.name in Tested) it.copy(tested = true) else it }
+            .map { if (Tested[it.lang]?.contains(it.name) == true) it.copy(tested = true) else it }
     }
 
     private val _all by lazy { MutableStateFlow(fixed.sortedBy { it.name.lowercase() }) }
@@ -229,18 +229,6 @@ class Catalogs(
         val Defaults = listOf(
             "MangaDex", "WeebCentral", "Webtoons", "Mangakakalot", "Atsumaru", "ComicK", "Comic Asura",
             "Yaksha Scans", "Aster Scans",
-        )
-
-        /** English sources that went from listing to page image in the last run of ProbeTest. See docs/SOURCES.md. */
-        private val Tested = setOf(
-            "AquaManga", "ArvenScans", "Aster Scans", "AsuraComic", "AthreaScans", "Atsu.moe", "Atsumaru",
-            "Chikari", "CloneManga", "Comic Asura", "ComicK", "DeathTollScans", "DemonicScans",
-            "EnThunderScans", "GdScans", "GenzToon", "GourmetScans", "Grabber", "GuyaCubari", "KappaBeast",
-            "KdtScans", "KsGroupScans", "Lagoon Scans", "Lua Comic", "MangaDex", "Mangadotnet",
-            "MangaEclipse", "MangaFire (English)", "MangaHubIO", "Mangakakalot", "MangaKatana", "MangaRead",
-            "MangaSushi", "Mangataro", "Mangatellers", "MGRead (LikeManga)", "Mist Scans", "QToon (English)",
-            "RackusReads", "ReadOnePiece", "Seinagi", "SetsuScans", "ShojoScans", "StoneScape", "VioletScans",
-            "Webtoons", "Webtoons English", "WeebCentral", "Yaksha Scans", "YakshaComics", "NovelFull", "WuxiaClick", "Wuxia Box", "Baka-Tsuki", "ZinManga.net",
         )
 
         private fun String.plain() = lowercase().filter { it.isLetterOrDigit() }

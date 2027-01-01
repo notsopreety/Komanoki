@@ -35,6 +35,7 @@ Material 3 Expressive.
 - Long strip, left to right or right to left. Auto picks from the genre.
 - Two-page spreads on wide windows, self-scrolling, dimming, and warm, grey or inverted pages.
 - Your place survives rotation, folding and the app being closed.
+- Your own 3 × 3 tap grid, page overview, page bookmarks, hidden credit pages and help for e-ink screens.
 
 **Copes with slow internet**
 - Pages appear from the top while they are still arriving.
@@ -46,7 +47,9 @@ Material 3 Expressive.
 **Reads novels too**
 - Fonts, sizes, paper colours, and your own word swaps for names that change with every translator.
 - Narration with the current sentence highlighted, and translation in place.
-- Opens EPUB files, and makes them from saved chapters.
+- Opens EPUB and plain text files, and makes EPUBs from saved chapters.
+- Search inside a book, and keep quotes.
+- Browse and download from OPDS catalogues: Calibre, Kavita, Komga or Project Gutenberg.
 
 **Takes extensions**
 - Add a Mihon or Tachiyomi store or an LNReader plugin list, and install the sources you want.
@@ -55,10 +58,15 @@ Material 3 Expressive.
 **Works offline**
 - Save the next 5, the next 25, all unread or every chapter.
 - The queue survives restarts, can be paused, and can wait for Wi-Fi.
-- Export saved chapters as CBZ. Open your own CBZ, ZIP and EPUB files.
+- Export saved chapters as CBZ, or keep a copy of each in a folder of yours.
+- Open your own CBZ, ZIP, PDF and EPUB files, or watch a folder for them.
 
 **Helps you find the next one**
 - 777 sources in many languages, with the ones that passed our last test marked. Search the ones you use all at once.
+- Genres list what the source itself files under them, from one source or from all of yours.
+- Charts, new finds and "not interested", which the suggestions remember.
+- Links to a title on a source's website open in the app.
+- Sources get fixes by themselves between app versions, signed with Komanoki's own key.
 - Filters by genre and status, or the source's own, and searches you can save.
 - Move a title to another source and keep your place.
 - Scores, characters, staff, themes and similar titles from AniList.
@@ -67,11 +75,14 @@ Material 3 Expressive.
 **Fits your device**
 - Colours from your wallpaper, and from each cover.
 - Floating dock on phones, rail on foldables, two panes on tablets.
-- Shelves, notes, favourites, reading stats, a home screen widget.
+- Choose what sits in the dock. Shelves, notes, scores, favourites and home screen widgets.
+- Reading stats with charts, and your year as a story to share.
 - New-chapter notifications and a calendar of expected ones.
-- Trackers: AniList, MyAnimeList, Kitsu, MangaUpdates, Bangumi, Shikimori.
-- Backup, sync through your own folder, and import from Mihon and Tachiyomi backups.
-- App lock, incognito, secure DNS, and updates from inside the app.
+- Trackers: AniList, MyAnimeList, Kitsu, MangaUpdates, Bangumi, Shikimori, MangaBaka,
+  Hardcover and ComicK. Bring a list in, or put your library on one.
+- Backups on a schedule, sync through your own folder or a Kotatsu sync server, and import from Mihon,
+  Tachiyomi and Kotatsu backups.
+- App lock, incognito, secure DNS, proxy, and updates from inside the app.
 
 ## Install
 
@@ -83,8 +94,8 @@ Version 0.1 was signed with a temporary key and has to be uninstalled first.
 
 ## About the sources
 
-Sites move, close and block readers all the time. Expect many of the 777 to fail: in our last test,
-51 of 220 English sources worked from start to finish. Those are marked *tested* in the app, and nine
+Sites move, close and block readers all the time. Expect many of them to fail: in our last test,
+133 of 590 worked from start to finish, 60 of them in English. Those are marked *tested* in the app, and nine
 of them are on from the start. Add others under **Browse**.
 What was tested, and how, is in [docs/SOURCES.md](docs/SOURCES.md).
 
@@ -99,12 +110,15 @@ No account, no ads, no analytics. The app talks to:
 | --- | --- | --- |
 | The sources you use | Browsing, reading, checking for chapters | The pages you ask for |
 | AniList | Opening a title, if *Extra details* is on (default) | The title's name |
-| GitHub | Checking for a new version, if on (default) | That someone asked |
+| GitHub | Checking for a new version and for source fixes, each if on (default) | That someone asked |
 | Stores and plugin lists | Only ones you add | That someone asked |
 | Trackers | Only ones you sign in to | Your progress and scores |
 | A translation service | Only when you translate a chapter | The text of that chapter |
-| A news site | Opening News | That someone asked |
-| wsrv.nl | Only with *Adaptive* or *Data saver* images (off by default) | The image addresses |
+| News sites | Opening News, or Home with news on it | That someone asked, and the articles you see |
+| wsrv.nl, or the image service you choose | Only with smaller images (off by default) | The image addresses |
+| Book catalogues | Only when you open one | What you browse and download |
+| Telegram | Only if you set up backups through your own bot | The backup file |
+| A Kotatsu sync server | Only if you sign in to one | Your library and history |
 
 Stats, history and downloads stay on the device. Folder sync writes to the folder you choose and nowhere else. Android's own backup may include them if you use it.
 

@@ -1,5 +1,34 @@
 # Changes
 
+## 0.4.0
+
+**New**
+- Genres: tapping one lists what the source files under it, or what all your sources do
+- Sources get fixes between app versions. Each update is signed with Komanoki's own key, checked before it
+  runs, and dropped again if it misbehaves. Turn it off in Settings, Sources and extensions
+- 133 sources in seven languages passed our live test and are marked, up from 51 in English
+- Per source: choose its address, switch to a working mirror by itself, sign in, slow down
+- Source order, source sets to switch between, and site links that open in the app
+- Discover: charts, new finds, suggestions you can turn down, genres to leave out
+- Bookmarks in one place, page bookmarks with pictures, and all pages of a chapter at a glance
+- Reading stats with charts for week, month and year, and your year as a story to share
+- Your own score for each title, reading time left, a grid of chapters, covers from other sources
+- Reader: your own 3 × 3 tap grid, hidden credit pages, info line, pull to change chapter, e-ink help
+- Books: OPDS catalogues, TXT and PDF import, search inside a book
+- Data: backups on a schedule to a folder or your own Telegram bot, Kotatsu backups and sync server,
+  copies of saved chapters in your own folder, watched folders
+- Trackers: MangaBaka, Hardcover and ComicK, lists in both directions, changes kept while offline
+- Proxy, choice of image service, lighter loading on mobile data, storage by kind
+- Choose what sits in the dock, a shelf widget, quick library filters
+
+**Changed**
+- The row at the top of Home goes round without an end
+- News shows pictures and opens in the app
+- Search by title, author or genre, with suggestions while typing and reliable sources first
+
+**Fixed**
+- "Website" on MangaDex and Atsumaru titles opened a page of raw data
+
 ## 0.3.0
 
 **New**

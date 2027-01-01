@@ -12,6 +12,9 @@
 sources, extensions, LNReader plugins and sites added by address. `ParserCatalog` adapts the kotatsu parser
 library, `LocalCatalog` files on the device. `Catalogs` merges them, drops duplicates, and remembers which are switched on.
 
+Parsers come from `ActiveParsers`, which starts with the set compiled into the app and may swap in a newer, signed
+one while running (`source/live`). Nothing else may ask the parser library directly. How updates are published is in [SOURCES.md](SOURCES.md).
+
 ## Extensions
 
 `extension/Stores.kt` reads stores. `Extensions.kt` keeps extension packages in the app's own storage and loads

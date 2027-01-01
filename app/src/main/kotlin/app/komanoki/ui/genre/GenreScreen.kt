@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -287,7 +288,7 @@ fun GenreTile(genre: GenreCount, index: Int, modifier: Modifier = Modifier, onCl
         1 -> scheme.secondaryContainer to scheme.onSecondaryContainer
         else -> scheme.tertiaryContainer to scheme.onTertiaryContainer
     }
-    Surface(onClick, modifier.fillMaxWidth().aspectRatio(1.9f), shape = MaterialTheme.shapes.extraLarge, color = back, contentColor = ink) {
+    Surface(onClick, modifier.fillMaxWidth().aspectRatio(if (LocalDensity.current.fontScale > 1.3f) 1.3f else 1.9f), shape = MaterialTheme.shapes.extraLarge, color = back, contentColor = ink) {
         Box(Modifier.fillMaxSize()) {
             Box(Modifier.align(Alignment.BottomEnd).offset(18.dp, 18.dp).size(72.dp).background(ink.copy(alpha = 0.12f), TileShapes[index % TileShapes.size].toShape()))
             Column(Modifier.padding(16.dp, 12.dp)) {

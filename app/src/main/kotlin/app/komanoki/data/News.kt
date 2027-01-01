@@ -74,7 +74,7 @@ class News(private val app: Context, private val http: () -> OkHttpClient) {
 
     private suspend fun page(url: String): Document = Jsoup.parse(http().newCall(GET(url)).awaitSuccess().use { it.body.string() }, url)
 
-    private fun preview(doc: Document) = doc.selectFirst("meta[property=og:image], meta[name=twitter:image]")?.absUrl("content")?.takeIf { it.startsWith("http") }
+    internal fun preview(doc: Document) = doc.selectFirst("meta[property=og:image], meta[name=twitter:image]")?.takeIf { it.attr("content").isNotBlank() }?.absUrl("content")?.takeIf { it.startsWith("http") }
 
     /** The article without the site around it. Null when its text cannot be told apart. */
     suspend fun article(url: String): Article? = withContext(Dispatchers.IO) { read(page(url)) }

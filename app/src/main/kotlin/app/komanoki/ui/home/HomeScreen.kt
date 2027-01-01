@@ -513,7 +513,7 @@ private fun Hero(items: List<Manga>, pager: PagerState, open: (Manga) -> Unit, s
 
 private const val ENDLESS = 100_000
 
-private fun <T> List<T>.turning(page: Int): T? = if (isEmpty()) null else this[page.mod(size)]
+internal fun <T> List<T>.turning(page: Int): T? = if (isEmpty()) null else this[page.mod(size)]
 
 /** Where in the round the hero is. The current dot stretches. */
 @Composable

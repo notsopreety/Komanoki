@@ -29,6 +29,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.contentDescription
@@ -86,10 +87,10 @@ fun StatsScreen(go: Go) {
             // Today not read yet does not break the streak; it is still going until midnight.
             val running = generateSequence(if (now in read) now else now - 1) { it - 1 }.takeWhile { it in read }.count()
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Number(Reading.duration(r.seconds), "Time reading", Modifier.weight(1f)); Number("${r.pages}", "Pages", Modifier.weight(1f)) }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Number("$running", if (running == 1) "Day in a row" else "Days in a row", Modifier.weight(1f)); Number("${r.streak}", "Longest run", Modifier.weight(1f))
-                    Number("$chapters", "Chapters ever", Modifier.weight(1f))
+                val facts = listOf(Reading.duration(r.seconds) to "Time reading", "${r.pages}" to "Pages", "$running" to if (running == 1) "Day in a row" else "Days in a row", "${r.streak}" to "Longest run", "$chapters" to "Chapters ever")
+                // One below the other when the text is too large to share a row.
+                (if (LocalDensity.current.fontScale > 1.3f) facts.chunked(1) else listOf(facts.take(2), facts.drop(2))).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { row.forEach { (value, label) -> Number(value, label, Modifier.weight(1f)) } }
                 }
             }
         }
@@ -131,6 +132,7 @@ fun Bars(title: String, bars: List<Bar>, note: String? = null, show: (Int) -> St
     val scheme = MaterialTheme.colorScheme
     val top = bars.maxOf { it.value }.coerceAtLeast(1)
     var picked by remember(bars) { mutableStateOf<Int?>(null) }
+    val large = LocalDensity.current.fontScale > 1.3f
     Surface(Modifier.fillMaxWidth().padding(top = 12.dp), shape = MaterialTheme.shapes.extraLarge, color = scheme.surfaceContainer) {
         Column(Modifier.padding(16.dp)) {
             val one = picked?.let { bars.getOrNull(it) }
@@ -152,7 +154,7 @@ fun Bars(title: String, bars: List<Bar>, note: String? = null, show: (Int) -> St
                 }
             }
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), Arrangement.spacedBy(2.dp)) {
-                bars.forEach { b -> Box(Modifier.weight(1f), Alignment.Center) { Text(b.short, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Visible, textAlign = TextAlign.Center) } }
+                bars.forEach { b -> Box(Modifier.weight(1f), Alignment.Center) { Text(if (large) b.short.take(if (b.short.all(Char::isDigit)) 2 else 1) else b.short, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Visible, textAlign = TextAlign.Center) } }
             }
         }
     }
