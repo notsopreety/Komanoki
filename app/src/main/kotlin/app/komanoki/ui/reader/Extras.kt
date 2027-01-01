@@ -139,7 +139,8 @@ fun Overview(vm: ReaderViewModel, close: () -> Unit, jump: (ReaderPage) -> Unit)
 
 /** Pulling on past the first page opens the chapter before it, at its end. */
 fun Modifier.pullBack(mode: ReaderMode, vm: ReaderViewModel): Modifier = composed {
-    val previous by rememberUpdatedState(vm.part?.previous.takeIf { vm.part === vm.ui.value.parts.firstOrNull() })
+    val ui by vm.ui.collectAsStateWithLifecycle()
+    val previous by rememberUpdatedState(vm.part?.previous.takeIf { vm.part === ui.parts.firstOrNull() })
     var pulled by remember { mutableFloatStateOf(0f) }
     val need = with(androidx.compose.ui.platform.LocalDensity.current) { 110.dp.toPx() }
     val touch = LocalHapticFeedback.current
