@@ -32,7 +32,7 @@ work = "2.12.0"
 parsers = "e933e8844f"
 glance = "1.2.0"
 appcompat = "1.7.1"
-quickjs = "1.0.0-alpha13"
+quickjs = "1.1.5"
 
 [libraries]
 glance-appwidget = { module = "androidx.glance:glance-appwidget", version.ref = "glance" }

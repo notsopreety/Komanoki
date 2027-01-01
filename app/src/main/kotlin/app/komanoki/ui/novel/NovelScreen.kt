@@ -115,6 +115,7 @@ import app.komanoki.novel.Block
 import app.komanoki.novel.Narration
 import app.komanoki.novel.Voice
 import app.komanoki.novel.blocksOf
+import app.komanoki.novel.swapper
 import app.komanoki.ui.browse.Pick
 import app.komanoki.ui.components.Artwork
 import app.komanoki.ui.components.BackButton
@@ -195,7 +196,7 @@ class NovelViewModel(private val c: Container, private val saved: SavedStateHand
 
     private suspend fun load(manga: Manga, chapter: Chapter): NovelPart {
         val html = c.library.text(manga, chapter)
-        val blocks = withContext(Dispatchers.Default) { blocksOf(html) }.ifEmpty { error("The source returned an empty chapter") }
+        val blocks = withContext(Dispatchers.Default) { blocksOf(html, swapper(c.settings.state.value.swaps)) }.ifEmpty { error("The source returned an empty chapter") }
         val s = c.settings.state.value
         var next = c.library.next(chapter)
         if (s.skipRead) while (next?.read == true) next = c.library.next(next) ?: break

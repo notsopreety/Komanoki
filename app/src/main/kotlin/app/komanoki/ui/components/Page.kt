@@ -1,5 +1,9 @@
 package app.komanoki.ui.components
 
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.add
 import android.os.Build
 import androidx.compose.animation.Crossfade
@@ -87,6 +91,8 @@ fun Page(
     snackbar: SnackbarHostState? = null,
     floating: @Composable () -> Unit = {},
     bottomBar: @Composable () -> Unit = {},
+    /** For pages without a bar: fades what scrolls behind the clock once this turns true. */
+    veil: () -> Boolean = { false },
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val dock = LocalDock.current
@@ -97,7 +103,19 @@ fun Page(
         floatingActionButton = { Box(Modifier.padding(bottom = dock)) { floating() } },
         snackbarHost = { if (snackbar != null) SnackbarHost(snackbar, Modifier.padding(bottom = dock)) },
         contentWindowInsets = ScaffoldDefaults.contentWindowInsets.add(WindowInsets(bottom = dock)),
-        content = content,
+    ) { padding ->
+        content(padding)
+        Veil(veil)
+    }
+}
+
+@Composable
+private fun Veil(shown: () -> Boolean) {
+    val alpha by animateFloatAsState(if (shown()) 1f else 0f, MaterialTheme.motionScheme.defaultEffectsSpec())
+    val surface = MaterialTheme.colorScheme.surface
+    Box(
+        Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars.add(WindowInsets(top = 12.dp))).graphicsLayer { this.alpha = alpha }
+            .background(Brush.verticalGradient(0f to surface, 0.7f to surface.copy(alpha = 0.9f), 1f to surface.copy(alpha = 0f))),
     )
 }
 

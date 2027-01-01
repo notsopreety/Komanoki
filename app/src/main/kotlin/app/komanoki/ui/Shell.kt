@@ -1,5 +1,6 @@
 package app.komanoki.ui
 
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import android.app.Activity
 import androidx.activity.compose.LocalActivity
@@ -298,10 +299,12 @@ private fun Dock(tab: Tab, canResume: Boolean, choose: (Tab) -> Unit, resume: ()
                 .navigationBarsPadding().padding(8.dp, 12.dp, 8.dp, 8.dp),
             Alignment.Center,
         ) {
+            // The button next to the dock takes room that the smallest phones do not have to spare.
+            val tight = canResume && LocalConfiguration.current.screenWidthDp < 400
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Surface(Modifier.weight(1f, fill = false), shape = CircleShape, color = scheme.surfaceContainerHighest, shadowElevation = 6.dp) {
                     Row(Modifier.height(64.dp).padding(horizontal = 6.dp), Arrangement.spacedBy(0.dp), Alignment.CenterVertically) {
-                        Tab.entries.forEach { t -> DockItem(t, t == tab) { choose(t) } }
+                        Tab.entries.forEach { t -> DockItem(t, t == tab, tight) { choose(t) } }
                     }
                 }
                 if (canResume) {
@@ -315,17 +318,17 @@ private fun Dock(tab: Tab, canResume: Boolean, choose: (Tab) -> Unit, resume: ()
 }
 
 @Composable
-private fun DockItem(tab: Tab, on: Boolean, onClick: () -> Unit) {
+private fun DockItem(tab: Tab, on: Boolean, tight: Boolean, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
     val back by animateColorAsState(if (on) scheme.primary else scheme.primary.copy(alpha = 0f), motion.fastEffectsSpec(), label = "dock")
     val ink by animateColorAsState(if (on) scheme.onPrimary else scheme.onSurfaceVariant, motion.fastEffectsSpec(), label = "ink")
     // Exact widths: five of these and the button next to them have to fit the narrowest phones.
-    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 46.dp) { Surface(
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides if (tight) 40.dp else 46.dp) { Surface(
         selected = on, onClick = onClick, shape = CircleShape, color = back, contentColor = ink,
         modifier = Modifier.height(48.dp).semantics { role = Role.Tab },
     ) {
-        Row(Modifier.padding(horizontal = 11.dp).widthIn(min = 24.dp), Arrangement.Center, Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = if (tight) 8.dp else 11.dp).widthIn(min = 24.dp), Arrangement.Center, Alignment.CenterVertically) {
             Symbol(if (on) tab.active else tab.icon, if (on) null else tab.label)
             AnimatedVisibility(
                 on, enter = expandHorizontally(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),

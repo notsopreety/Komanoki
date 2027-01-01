@@ -1,5 +1,13 @@
 package app.komanoki
 
+import app.komanoki.source.Filters
+import app.komanoki.novel.swapper
+import eu.kanade.tachiyomi.source.model.FilterList
+import eu.kanade.tachiyomi.source.model.Filter
+import app.komanoki.source.query
+import app.komanoki.source.save
+import app.komanoki.data.SavedSearch
+import app.komanoki.data.Swap
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.test.platform.app.InstrumentationRegistry
@@ -149,5 +157,35 @@ class FeatureTest {
         // This build is newer than the last release, so there is nothing to offer.
         c.updater.check(force = true)
         assertTrue(newer("0.10.0", "0.9.3") && !newer("0.2.0", "0.2.0"))
+    }
+
+    @Test
+    fun wordsAreSwapped() {
+        val fix = swapper(listOf(Swap("Jon", "John"), Swap("(\\d+) yuan", "$1 coins", true), Swap("[broken", "x", true), Swap("a.b", "c$1")))
+        val text = blocksOf("<p><b>jon</b> paid 30 yuan to a.b, not axb</p>", fix).filterIsInstance<Block.Words>().single().text
+        assertEquals("John paid 30 coins to c$1, not axb", text.text)
+        assertEquals(1, text.spanStyles.size)
+    }
+
+    @Test
+    fun savedSearchesKeepNativeFilters() {
+        class Pick : Filter.Select<String>("Kind", arrayOf("a", "b", "c"))
+        class Want(n: String) : Filter.TriState(n)
+        class Genres : Filter.Group<Want>("Genres", listOf(Want("x"), Want("y")))
+        class Order : Filter.Sort("Order", arrayOf("p", "q"))
+        fun fresh() = FilterList(Filter.Header("h"), Pick(), Genres(), Order())
+        val used = fresh().apply {
+            (this[1] as Pick).state = 2
+            (this[2] as Genres).state[1].state = 2
+            (this[3] as Order).state = Filter.Sort.Selection(1, true)
+        }
+        val saved = Query(text = "tree", native = used).save(5, "mine")
+        val json = kotlinx.serialization.json.Json.encodeToString(SavedSearch.serializer(), saved)
+        val back = kotlinx.serialization.json.Json.decodeFromString(SavedSearch.serializer(), json).query(Filters(native = fresh()))
+        val n = back.native!!
+        assertEquals("tree", back.text)
+        assertEquals(2, (n[1] as Pick).state)
+        assertEquals(listOf(0, 2), (n[2] as Genres).state.map { it.state })
+        assertEquals(Filter.Sort.Selection(1, true), (n[3] as Order).state)
     }
 }

@@ -1,5 +1,6 @@
 package app.komanoki.ui.you
 
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.items
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -130,12 +131,13 @@ fun YouScreen(go: Go) {
             }
         }
     }
-    Page { padding ->
+    val list = rememberLazyListState()
+    Page(veil = { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 40 }) { padding ->
         Box(Modifier.fillMaxSize()) {
             Backdrop(favourites.firstOrNull() ?: library.maxByOrNull { it.manga.lastReadAt }?.manga, Modifier.fillMaxWidth().height(320.dp))
             Column720 {
                 LazyColumn(
-                    Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, padding.calculateTopPadding() + 24.dp, 16.dp, padding.calculateBottomPadding() + 24.dp),
+                    Modifier.fillMaxSize(), list, contentPadding = PaddingValues(16.dp, padding.calculateTopPadding() + 24.dp, 16.dp, padding.calculateBottomPadding() + 24.dp),
                     verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
                 ) {
                     item {

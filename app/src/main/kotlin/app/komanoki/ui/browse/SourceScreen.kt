@@ -1,5 +1,15 @@
 package app.komanoki.ui.browse
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.InputChip
+import androidx.compose.foundation.lazy.LazyRow
+import app.komanoki.ui.theme.LocalSettings
+import app.komanoki.ui.components.Ask
+import app.komanoki.source.query
+import app.komanoki.source.save
+import app.komanoki.data.SavedSearch
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -141,6 +151,14 @@ class SourceViewModel(private val c: Container, private val id: Long, text: Stri
         apply(Query(ui.value.query.sort))
     }
 
+    fun save(name: String) = c.settings.update { copy(searches = searches.filterNot { it.source == id && it.name == name } + ui.value.query.save(id, name)) }
+
+    fun open(search: SavedSearch) = viewModelScope.launch {
+        val filters = withContext(Dispatchers.IO) { runCatching { c.library.source(id).filters() }.getOrNull() } ?: ui.value.filters
+        ui.update { it.copy(filters = filters) }
+        apply(search.query(filters))
+    }
+
     fun reload() {
         job?.cancel()
         page = 0
@@ -181,6 +199,8 @@ fun SourceScreen(id: Long, text: String, go: Go) {
     var sheet by remember { mutableStateOf(false) }
     var find by rememberSaveable { mutableStateOf(text) }
     var menu by remember { mutableStateOf(false) }
+    var naming by remember { mutableStateOf(false) }
+    val saved = LocalSettings.current.searches.filter { it.source == id }
     LaunchedEffect(grid) {
         snapshotFlow { grid.layoutInfo.let { it.totalItemsCount - (it.visibleItemsInfo.lastOrNull()?.index ?: 0) } }
             .distinctUntilChanged().collect { left -> if (left < 12 && vm.ui.value.error == null) vm.more() }
@@ -199,10 +219,21 @@ fun SourceScreen(id: Long, text: String, go: Go) {
                         Box {
                             Tool(R.drawable.ic_more_vert, "More") { menu = true }
                             DropdownMenu(menu, { menu = false }) {
+                                if (ui.query.filtered || ui.query.text.isNotEmpty()) DropdownMenuItem({ Text("Save this search") }, { menu = false; naming = true }, leadingIcon = { Symbol(R.drawable.ic_bookmark) })
                                 DropdownMenuItem({ Text("Open in browser") }, { menu = false; scope.launch { siteOf(c, id)?.let { go.to(WebKey(it, id)) } } }, leadingIcon = { Symbol(R.drawable.ic_public) })
                                 DropdownMenuItem({ Text("Source settings") }, { menu = false; go.to(SourceSettingsKey(id)) }, leadingIcon = { Symbol(R.drawable.ic_tune) })
                                 DropdownMenuItem({ Text("Random title") }, { menu = false; ui.items.randomOrNull()?.let { go.open(it, "source") } }, leadingIcon = { Symbol(R.drawable.ic_bolt) })
                             }
+                        }
+                    }
+                    if (saved.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(saved, key = { it.name }) { search ->
+                            InputChip(
+                                false, { find = search.text; vm.open(search) }, { Text(search.name) },
+                                trailingIcon = {
+                                    Box(Modifier.size(24.dp).clip(CircleShape).clickable { c.settings.update { copy(searches = searches - search) } }, Alignment.Center) { Symbol(R.drawable.ic_close, "Delete ${search.name}", Modifier.size(18.dp)) }
+                                },
+                            )
                         }
                     }
                 }
@@ -224,6 +255,7 @@ fun SourceScreen(id: Long, text: String, go: Go) {
             }
         }
     }
+    if (naming) Ask("Save this search", "Name", ui.query.text, close = { naming = false }) { vm.save(it.trim()) }
     if (sheet) {
         val native = ui.filters.native
         if (native != null) NativeFilterSheet(native, { sheet = false; vm.reset() }, { sheet = false }) { sheet = false; vm.apply(ui.query.copy(native = native)) }

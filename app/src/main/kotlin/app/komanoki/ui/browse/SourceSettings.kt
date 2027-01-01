@@ -1,5 +1,6 @@
 package app.komanoki.ui.browse
 
+import android.annotation.SuppressLint
 import android.view.ContextThemeWrapper
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.size
@@ -44,6 +45,8 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 
 /** Shows the settings a source describes with Android's old preference classes as rows of our own. */
+// Extensions fill in a PreferenceScreen, and this is the only way to make one without a preference fragment.
+@SuppressLint("RestrictedApi")
 @Composable
 fun SourceSettingsScreen(id: Long, back: () -> Unit) {
     val c = LocalContainer.current

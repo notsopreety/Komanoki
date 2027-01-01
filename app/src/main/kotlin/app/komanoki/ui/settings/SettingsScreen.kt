@@ -1,5 +1,16 @@
 package app.komanoki.ui.settings
 
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.selection.toggleable
+import app.komanoki.ui.components.Tool
+import app.komanoki.data.Swap
 import app.komanoki.ui.theme.supportsWallpaperColor
 import android.app.Service
 import android.content.Context
@@ -166,6 +177,7 @@ private fun rememberPages(go: Go, say: (String) -> Unit): List<SettingsDef> {
                 add(choice("Theme", s.theme, { it.name }) { v -> set { copy(theme = v) } })
                 if (supportsWallpaperColor) add(Item.Toggle("Wallpaper colours", "Material You palette from your home screen", R.drawable.ic_wallpaper, s.dynamicColor) { v -> set { copy(dynamicColor = v) } })
                 if (!s.dynamicColor || !supportsWallpaperColor) add(Item.Custom("Accent colour") { Seeds(s.seed) { v -> set { copy(seed = v) } } })
+                add(choice("Palette", s.palette, { it.label }, R.drawable.ic_palette) { v -> set { copy(palette = v) } })
                 add(Item.Toggle("Colours from covers", "Each title tints its own pages", R.drawable.ic_palette, s.coverColors) { v -> set { copy(coverColors = v) } })
                 add(Item.Toggle("Pure black", "Saves power on OLED screens in dark theme", R.drawable.ic_contrast, s.pureBlack) { v -> set { copy(pureBlack = v) } })
             }),
@@ -226,6 +238,7 @@ private fun rememberPages(go: Go, say: (String) -> Unit): List<SettingsDef> {
                 Item.Toggle("Justify", null, null, s.novelJustify) { v -> set { copy(novelJustify = v) } },
                 Item.Toggle("Indent paragraphs", null, null, s.novelIndent) { v -> set { copy(novelIndent = v) } },
             )),
+            Group("Word swaps", listOf(Item.Custom("Word swaps: replace names or phrases") { Swaps(s.swaps) { v -> set { copy(swaps = v) } } })),
             Group("Narration", listOf(
                 Item.Amount("Speed", s.voiceRate, 0.5f..3f, 24, "%.1f×".format(s.voiceRate)) { v -> set { copy(voiceRate = v) } },
                 Item.Amount("Pitch", s.voicePitch, 0.5f..2f, 14, "%.1f".format(s.voicePitch)) { v -> set { copy(voicePitch = v) } },
@@ -418,5 +431,42 @@ private fun Seeds(selected: Int, onSelect: (Int) -> Unit) {
                 contentAlignment = Alignment.Center,
             ) { if (on) Icon(painterResource(R.drawable.ic_check), null, tint = Color.White) }
         }
+    }
+}
+
+/** Words the reader wants to see instead of others, such as a name translated differently in every chapter. */
+@Composable
+private fun Swaps(swaps: List<Swap>, set: (List<Swap>) -> Unit) {
+    var open by remember { mutableStateOf<Int?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+        swaps.forEachIndexed { i, swap ->
+            Line(swap.find, i, swaps.size + 1, R.drawable.ic_text_fields, if (swap.with.isEmpty()) "Removed" else "Shown as ${swap.with}", trail = {
+                Tool(R.drawable.ic_delete, "Delete ${swap.find}") { set(swaps.filterIndexed { n, _ -> n != i }) }
+            }) { open = i }
+        }
+        Line("Add a swap", swaps.size, swaps.size + 1, R.drawable.ic_add, "For names and phrases in novels") { open = swaps.size }
+    }
+    open?.let { i ->
+        val old = swaps.getOrNull(i) ?: Swap("", "")
+        var find by rememberSaveable(i) { mutableStateOf(old.find) }
+        var with by rememberSaveable(i) { mutableStateOf(old.with) }
+        var pattern by rememberSaveable(i) { mutableStateOf(old.pattern) }
+        val bad = pattern && runCatching { Regex(find) }.isFailure
+        AlertDialog(
+            onDismissRequest = { open = null }, title = { Text("Swap words") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(find, { find = it }, label = { Text("Find") }, isError = bad, supportingText = if (bad) ({ Text("This pattern is not complete") }) else null)
+                    OutlinedTextField(with, { with = it }, label = { Text("Show instead") })
+                    Row(Modifier.fillMaxWidth().toggleable(pattern, role = Role.Switch) { pattern = it }, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Regular expression", Modifier.weight(1f)); Switch(pattern, null)
+                    }
+                }
+            },
+            confirmButton = {
+                Button({ open = null; val new = Swap(find, with, pattern); set(if (i < swaps.size) swaps.mapIndexed { n, s -> if (n == i) new else s } else swaps + new) }, enabled = find.isNotEmpty() && !bad, shapes = ButtonDefaults.shapes()) { Text("Save") }
+            },
+            dismissButton = { TextButton({ open = null }, shapes = ButtonDefaults.shapes()) { Text("Cancel") } },
+        )
     }
 }

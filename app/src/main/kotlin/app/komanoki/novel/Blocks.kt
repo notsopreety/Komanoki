@@ -5,6 +5,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import app.komanoki.data.Swap
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
@@ -19,8 +20,8 @@ sealed interface Block {
 
 private val Breaks = setOf("p", "div", "section", "article", "blockquote", "li", "ul", "ol", "table", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "body", "center", "figure", "aside")
 
-/** Turns a chapter's HTML into blocks: paragraphs keep bold, italics and strikes, everything else is dropped. */
-fun blocksOf(html: String): List<Block> {
+/** Turns a chapter's HTML into blocks: paragraphs keep bold, italics and strikes, everything else is dropped. [fix] may reword each run of text. */
+fun blocksOf(html: String, fix: (String) -> String = { it }): List<Block> {
     val doc = Jsoup.parseBodyFragment(if ('<' in html) html else html.split('\n').joinToString("") { "<p>$it</p>" })
     doc.select("script, style, iframe, form, button, input, noscript, ins, .ads, [class*=advert]").remove()
     val out = ArrayList<Block>()
@@ -34,7 +35,7 @@ fun blocksOf(html: String): List<Block> {
     fun walk(node: Node) {
         when (node) {
             is TextNode -> {
-                val t = node.wholeText.replace(Regex("[ \\t\\r\\n]+"), " ")
+                val t = node.wholeText.replace(Regex("[ \\t\\r\\n]+"), " ").let(fix)
                 if (t.isNotEmpty() && !(t == " " && text.length == 0)) text.append(t)
             }
             is Element -> when (val tag = node.normalName()) {
@@ -67,4 +68,14 @@ fun blocksOf(html: String): List<Block> {
     walk(doc.body())
     flush()
     return out
+}
+
+/** Applies the reader's own word swaps. A pattern that does not compile is left out rather than breaking the chapter. */
+fun swapper(swaps: List<Swap>): (String) -> String {
+    val rules = swaps.filter { it.find.isNotEmpty() }.mapNotNull { s ->
+        val regex = runCatching { if (s.pattern) Regex(s.find) else Regex(Regex.escape(s.find), RegexOption.IGNORE_CASE) }.getOrNull() ?: return@mapNotNull null
+        regex to if (s.pattern) s.with else Regex.escapeReplacement(s.with)
+    }
+    if (rules.isEmpty()) return { it }
+    return { text -> rules.fold(text) { t, (find, with) -> runCatching { t.replace(find, with) }.getOrDefault(t) } }
 }

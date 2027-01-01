@@ -366,7 +366,7 @@ fun StoresScreen(back: () -> Unit) {
     fun add(url: String, novel: Boolean) = scope.launch {
         busy = true
         val message = try {
-            if (novel) { c.plugins.addList(url); "Plugin list added" } else "${c.stores.add(url).name} added"
+            if (novel || "plugins" in url.substringAfterLast('/')) { c.plugins.addList(url); "Plugin list added" } else "${c.stores.add(url).name} added"
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -390,7 +390,7 @@ fun StoresScreen(back: () -> Unit) {
         item(key = "add") { Line("Add a store", stores.size, rows, R.drawable.ic_add, "Tachiyomi and Mihon format") { ask = false } }
         item { SectionTitle("Novel plugin lists") }
         itemsIndexed(lists, key = { _, l -> l }) { i, l ->
-            Line(l.substringAfter("://").substringBefore('/'), i, lists.size + 1, R.drawable.ic_code, l, trail = { Tool(R.drawable.ic_delete, "Remove") { remove = "this list" to { c.plugins.removeList(l) } } }) {}
+            Line(listName(l), i, lists.size + 1, R.drawable.ic_code, l, trail = { Tool(R.drawable.ic_delete, "Remove") { remove = "this list" to { c.plugins.removeList(l) } } }) {}
         }
         item(key = "addlist") { Line("Add a plugin list", lists.size, lists.size + 1, R.drawable.ic_add, "LNReader format") { ask = true } }
         item { SectionTitle("From a file") }
@@ -400,7 +400,7 @@ fun StoresScreen(back: () -> Unit) {
         Ask(if (novel) "Add a plugin list" else "Add a store", "Address", action = "Add", body = if (novel) "The address of a plugins.min.json" else "The address of an index.min.json or store file", close = { ask = null }) { add(it, novel) }
     }
     pending?.let { url ->
-        Confirm("Add this store?", "$url\n\nIts extensions will run in Komanoki without further questions.", "Add", R.drawable.ic_warning, { c.pendingStore.value = null }) { add(url, false) }
+        Confirm(if ("plugins" in url.substringAfterLast('/')) "Add this plugin list?" else "Add this store?", "$url\n\nIts extensions will run in Komanoki without further questions.", "Add", R.drawable.ic_warning, { c.pendingStore.value = null }) { add(url, false) }
     }
     remove?.let { (name, action) ->
         Confirm("Remove $name?", "Extensions you installed from it stay, but need your trust again.", "Remove", R.drawable.ic_delete, { remove = null }) { action(); c.scope.launch { c.extensions.scan() } }
@@ -447,4 +447,10 @@ fun ExtensionScreen(pkg: String, go: Go) {
         item { Text(e.pkg, Modifier.padding(8.dp, 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
     if (remove) Confirm("Uninstall ${e.name}?", "Titles from it stay in your library, but cannot load until you install it again.", "Uninstall", R.drawable.ic_delete, { remove = false }) { c.scope.launch { c.extensions.uninstall(pkg) } }
+}
+
+/** Most lists live on GitHub, where the owner says more than the address. */
+private fun listName(url: String): String {
+    val parts = url.substringAfter("://").split('/')
+    return if (parts[0] == "raw.githubusercontent.com") parts.getOrElse(1) { parts[0] } else parts[0]
 }

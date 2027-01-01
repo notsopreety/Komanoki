@@ -299,7 +299,7 @@ fun HomeScreen(go: Go) {
     val hero = rememberPagerState { ui.hero.size }
     val pull = rememberPullToRefreshState()
 
-    Page { padding ->
+    Page(veil = { grid.firstVisibleItemIndex > 0 }) { padding ->
         Box(Modifier.fillMaxSize()) {
             // The backdrop follows the hero and scrolls away with it.
             Backdrop(

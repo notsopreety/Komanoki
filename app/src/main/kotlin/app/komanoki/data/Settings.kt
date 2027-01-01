@@ -1,5 +1,6 @@
 package app.komanoki.data
 
+import kotlinx.serialization.json.JsonArray
 import android.content.SharedPreferences
 import android.net.Network
 import androidx.core.content.edit
@@ -65,6 +66,25 @@ enum class NovelPaper(val label: String, val back: Int, val ink: Int) {
 }
 
 /** Everything the user can choose. Stored as one JSON value, so a new field only needs a default. */
+enum class Palette(val label: String) {
+    Calm("Calm"), Vivid("Vivid"), Playful("Playful"), Rainbow("Rainbow"), Fruit("Fruit salad"), True("True to colour"), Muted("Muted"), Grey("Black and white"),
+}
+
+@Serializable
+data class SavedSearch(
+    val source: Long,
+    val name: String,
+    val sort: String,
+    val text: String = "",
+    val status: String? = null,
+    val genres: Map<String, String> = emptyMap(),
+    /** Choices in a source's own filters, in the order it lists them. */
+    val native: JsonArray? = null,
+)
+
+@Serializable
+data class Swap(val find: String, val with: String, val pattern: Boolean = false)
+
 @Serializable
 data class AppSettings(
     val theme: ThemeMode = ThemeMode.System,
@@ -89,8 +109,12 @@ data class AppSettings(
     val scrollSpeed: Float = 0.35f,
 
     // Look
-    val palette: String = "seed",
-    val language: String = "",
+    /** How colourful a palette grows from the accent colour. */
+    val palette: Palette = Palette.Calm,
+    /** Searches worth keeping, each for one source. */
+    val searches: List<SavedSearch> = emptyList(),
+    /** Words to swap while a novel is read. */
+    val swaps: List<Swap> = emptyList(),
     // Home and library
     val homeNovels: Boolean = false,
     val libraryView: LibraryView = LibraryView.Comfortable,
