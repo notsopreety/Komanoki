@@ -126,7 +126,7 @@ fun BrowseScreen(go: Go) {
                 verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
             ) {
                 item(key = "tabs") {
-                    Choice(BrowseTab.entries, tab, { tab = it }, { if (it == BrowseTab.Extensions && waiting > 0) "${it.label} · $waiting" else it.label }, Modifier.padding(bottom = 12.dp))
+                    Choice(BrowseTab.entries, tab, { tab = it }, { if (it == BrowseTab.Extensions && waiting > 0) "$waiting updates" else it.label }, Modifier.padding(bottom = 12.dp))
                 }
                 when (tab) {
                     BrowseTab.Sources -> item(key = "sources") { SourceList(go) { snackbar.showSnackbar(it) } }
@@ -280,7 +280,8 @@ private fun ExtensionList(go: Go, snackbar: SnackbarHostState) {
         if (langs.size > 1) {
             SectionTitle("Available")
             ChoiceStrip(langs, lang.takeIf { it in langs }, { lang = it }, ::languageName, Modifier.padding(bottom = 8.dp))
-            val chosen = lang.takeIf { it in langs }
+            // Someone who types a name wants that one, whatever its language.
+            val chosen = lang.takeIf { it in langs && text.isBlank() }
             // Long lists stay light: the search field finds the rest.
             val shown = open.filter { (chosen == null || it.lang == chosen) && (match(it.name) || it.sources.any(::match)) }.take(LIMIT)
             val shownScripts = openScripts.filter { (chosen == null || it.langCode() == chosen) && match(it.name) }.take(LIMIT)

@@ -13,6 +13,7 @@ import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
+import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import androidx.core.content.edit
@@ -62,7 +63,7 @@ class Installed(
 data class Untrusted(val name: String, val pkg: String, val versionName: String, val versionCode: Long, val signature: String, val shared: Boolean)
 
 /** Could not be used, and why. */
-data class Unusable(val name: String, val pkg: String, val reason: String, val shared: Boolean)
+data class Unusable(val name: String, val pkg: String, val versionCode: Long, val reason: String, val shared: Boolean)
 
 data class ExtensionState(
     val installed: List<Installed> = emptyList(),
@@ -119,7 +120,7 @@ class Extensions(
         lock.withLock {
             try {
                 val found = packages()
-                val results = coroutineScope { found.map { (info, shared) -> async { runCatching { load(info, shared) }.getOrElse { unusable(info, shared, it) } } }.awaitAll() }
+                val results = coroutineScope { found.map { (info, shared) -> async { runCatching { load(info, shared) }.getOrElse { Log.w("Extensions", "${info.packageName} did not load", it); unusable(info, shared, it) } } }.awaitAll() }
                 loaded.keys.retainAll(results.filterIsInstance<Installed>().mapTo(HashSet()) { it.pkg })
                 _state.value = ExtensionState(
                     results.filterIsInstance<Installed>().sortedBy { it.name.lowercase() },
@@ -182,7 +183,7 @@ class Extensions(
     }
 
     private fun unusable(info: PackageInfo, shared: Boolean, e: Throwable) = Unusable(
-        name(info), info.packageName,
+        name(info), info.packageName, PackageInfoCompat.getLongVersionCode(info),
         when (e) {
             is LinkageError, is ReflectiveOperationException -> "It needs parts this version of Komanoki does not have"
             else -> e.message ?: "It could not be loaded"
@@ -217,7 +218,7 @@ class Extensions(
     /** Installed extensions with a newer version on offer. */
     fun updates(state: ExtensionState, offers: List<Offer>?): List<Offer> {
         val current = state.installed.associate { it.pkg to it.versionCode } + state.untrusted.associate { it.pkg to it.versionCode } +
-            state.unusable.associate { it.pkg to 0L }
+            state.unusable.associate { it.pkg to it.versionCode }
         return offers.orEmpty().filter { o -> o.lib in LIBS && current[o.pkg]?.let { it < o.versionCode } == true }
     }
 

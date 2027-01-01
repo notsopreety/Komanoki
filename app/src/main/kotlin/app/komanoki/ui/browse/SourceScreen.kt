@@ -210,6 +210,8 @@ fun SourceScreen(id: Long, text: String, go: Go) {
         },
     ) { padding ->
         TitleGrid(grid, PaddingValues(16.dp, padding.calculateTopPadding() + 8.dp, 16.dp, padding.calculateBottomPadding() + 24.dp)) {
+            // Holds the top in place: without it the grid would stay with the loading ring as titles push it down.
+            item(span = { GridItemSpan(maxLineSpan) }, key = "top") { Box(Modifier.height(1.dp)) }
             items(ui.items, key = { it.id }, contentType = { "tile" }) { m ->
                 TitleTile(m, { go.open(m, "source") }, sharedKey = coverKey("source", m.id), onLongClick = { scope.launch { c.db.manga().setInLibrary(m.id, !m.inLibrary, System.currentTimeMillis()) } })
             }

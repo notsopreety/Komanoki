@@ -1,5 +1,6 @@
 package app.komanoki.ui
 
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import android.app.Activity
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.DrawableRes
@@ -319,18 +320,19 @@ private fun DockItem(tab: Tab, on: Boolean, onClick: () -> Unit) {
     val motion = MaterialTheme.motionScheme
     val back by animateColorAsState(if (on) scheme.primary else scheme.primary.copy(alpha = 0f), motion.fastEffectsSpec(), label = "dock")
     val ink by animateColorAsState(if (on) scheme.onPrimary else scheme.onSurfaceVariant, motion.fastEffectsSpec(), label = "ink")
-    Surface(
+    // Exact widths: five of these and the button next to them have to fit the narrowest phones.
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 46.dp) { Surface(
         selected = on, onClick = onClick, shape = CircleShape, color = back, contentColor = ink,
         modifier = Modifier.height(48.dp).semantics { role = Role.Tab },
     ) {
-        Row(Modifier.padding(horizontal = 8.dp).widthIn(min = 24.dp), Arrangement.Center, Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = 11.dp).widthIn(min = 24.dp), Arrangement.Center, Alignment.CenterVertically) {
             Symbol(if (on) tab.active else tab.icon, if (on) null else tab.label)
             AnimatedVisibility(
                 on, enter = expandHorizontally(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
                 exit = shrinkHorizontally(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
-            ) { Text(tab.label, Modifier.padding(start = 4.dp, end = 4.dp), style = MaterialTheme.typography.labelLargeEmphasized, maxLines = 1, softWrap = false) }
+            ) { Text(tab.label, Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelLargeEmphasized, maxLines = 1, softWrap = false) }
         }
-    }
+    } }
 }
 
 private fun navigator(tab: Tab, stack: NavBackStack<NavKey>) = Go(
