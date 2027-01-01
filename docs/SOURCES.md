@@ -1,6 +1,6 @@
 # Sources
 
-Komanoki lists 777 sources, 1,110 with the ones known to be broken, and more with adult sites. That number counts entries the app can list, not sites that work today:
+Komanoki lists 778 sources, and more with the ones known to be broken and adult sites. That number counts entries the app can list, not sites that work today:
 they come from community-kept parsers, and sites move, close and block readers constantly.
 
 ## What was tested

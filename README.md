@@ -62,7 +62,7 @@ Material 3 Expressive.
 - Open your own CBZ, ZIP, PDF and EPUB files, or watch a folder for them.
 
 **Helps you find the next one**
-- 777 sources in many languages, with the ones that passed our last test marked. Search the ones you use all at once.
+- 778 sources in many languages, with the ones that passed our last test marked. Search the ones you use all at once.
 - Genres list what the source itself files under them, from one source or from all of yours.
 - Charts, new finds and "not interested", which the suggestions remember.
 - Links to a title on a source's website open in the app.
