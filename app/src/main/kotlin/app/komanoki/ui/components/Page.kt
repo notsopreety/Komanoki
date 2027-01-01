@@ -1,5 +1,6 @@
 package app.komanoki.ui.components
 
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.text.TextAutoSize
@@ -224,7 +225,7 @@ fun Ask(title: String, label: String, initial: String = "", action: String = "Sa
 fun SearchField(text: String, onText: (String) -> Unit, hint: String, modifier: Modifier = Modifier, onSearch: () -> Unit = {}, lead: @Composable () -> Unit = { Symbol(R.drawable.ic_search) }) = TextField(
     text, onText, modifier.fillMaxWidth(), singleLine = true, shape = CircleShape, placeholder = { Text(hint) }, leadingIcon = lead,
     trailingIcon = { if (text.isNotEmpty()) Tool(R.drawable.ic_close, "Clear") { onText("") } },
-    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = LocalSoftwareKeyboardController.current.let { keyboard -> KeyboardActions(onSearch = { keyboard?.hide(); onSearch() }) },
     colors = TextFieldDefaults.colors(
         focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh, unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,

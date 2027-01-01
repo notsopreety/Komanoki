@@ -9,7 +9,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Records the code used by cold start, the tabs, scrolling, a detail page and the reader. */
+/** Records the code used by cold start, the tabs and scrolling. */
 @RunWith(AndroidJUnit4::class)
 class StartupProfile {
     @get:Rule val rule = BaselineProfileRule()
@@ -18,16 +18,17 @@ class StartupProfile {
     fun generate() = rule.collect(packageName = "app.komanoki", includeInStartupProfile = true, maxIterations = 4) {
         pressHome()
         startActivityAndWait()
-        for (tab in listOf("Settings", "History", "Discover")) {
-            device.findObject(By.text(tab))?.click()
+        // The first start of a fresh install shows the welcome pages.
+        device.wait(Until.findObject(By.text("Skip")), 2_000)?.let { it.click(); device.wait(Until.hasObject(By.desc("Library")), 5_000) }
+        for (tab in listOf("Library", "Activity", "Browse", "You", "Home")) {
+            device.findObject(By.desc(tab))?.click()
             device.waitForIdle()
         }
         // Needs a network for covers; without one the profile still captures the shell.
         device.wait(Until.hasObject(By.scrollable(true)), 5_000)
-        device.findObject(By.scrollable(true))?.apply {
-            setGestureMargin(device.displayWidth / 5)
-            fling(Direction.DOWN)
-            fling(Direction.UP)
+        // Covers arriving can replace the node between finding and using it.
+        for (way in listOf(Direction.DOWN, Direction.UP)) runCatching {
+            device.findObject(By.scrollable(true))?.apply { setGestureMargin(device.displayWidth / 5); fling(way) }
         }
         device.waitForIdle()
     }

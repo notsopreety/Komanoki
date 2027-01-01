@@ -119,6 +119,8 @@ data class SourceUi(
     val loading: Boolean = true,
     val hasNext: Boolean = false,
     val error: String? = null,
+    /** Whether the source has settings of its own. */
+    val adjustable: Boolean = false,
 )
 
 class SourceViewModel(private val c: Container, private val id: Long, text: String) : ViewModel() {
@@ -131,6 +133,8 @@ class SourceViewModel(private val c: Container, private val id: Long, text: Stri
             val info = withContext(Dispatchers.Default) { c.catalogs.info(id) }
             ui.update { it.copy(info = info) }
             reload()
+            val adjustable = withContext(Dispatchers.IO) { runCatching { c.library.source(id).configurable != null }.getOrDefault(false) }
+            ui.update { it.copy(adjustable = adjustable) }
             // Filters are optional: a source that cannot list them still browses fine.
             val filters = withContext(Dispatchers.IO) { runCatching { c.library.source(id).filters() }.getOrNull() } ?: return@launch
             ui.update { it.copy(filters = filters) }
@@ -221,7 +225,7 @@ fun SourceScreen(id: Long, text: String, go: Go) {
                             DropdownMenu(menu, { menu = false }) {
                                 if (ui.query.filtered || ui.query.text.isNotEmpty()) DropdownMenuItem({ Text("Save this search") }, { menu = false; naming = true }, leadingIcon = { Symbol(R.drawable.ic_bookmark) })
                                 DropdownMenuItem({ Text("Open in browser") }, { menu = false; scope.launch { siteOf(c, id)?.let { go.to(WebKey(it, id)) } } }, leadingIcon = { Symbol(R.drawable.ic_public) })
-                                DropdownMenuItem({ Text("Source settings") }, { menu = false; go.to(SourceSettingsKey(id)) }, leadingIcon = { Symbol(R.drawable.ic_tune) })
+                                if (ui.adjustable) DropdownMenuItem({ Text("Source settings") }, { menu = false; go.to(SourceSettingsKey(id)) }, leadingIcon = { Symbol(R.drawable.ic_tune) })
                                 DropdownMenuItem({ Text("Random title") }, { menu = false; ui.items.randomOrNull()?.let { go.open(it, "source") } }, leadingIcon = { Symbol(R.drawable.ic_bolt) })
                             }
                         }

@@ -7,13 +7,14 @@ It includes and builds on work by others:
 - kotatsu-parsers-redo, GPL-3.0. Most sources come from this library.
   https://github.com/Kotatsu-Redo/kotatsu-parsers-redo
 - The :source module contains third-party code under the Apache License 2.0, including the
-  source API from the Mihon and Tachiyomi projects. It has been modified for Komanoki: novel
-  sources, trackers, telemetry and a JavaScript engine were removed, network preferences were
-  simplified, and source handling was rewritten. See licenses/Apache-2.0.txt.
+  source API from the Mihon and Tachiyomi projects and a runtime for LNReader plugins. It has been
+  modified for Komanoki. See licenses/Apache-2.0.txt.
+- quickjs-kt, Apache License 2.0, with the QuickJS engine, MIT License.
+  https://github.com/dokar3/quickjs-kt
 - Google Sans Flex, SIL Open Font License 1.1. See licenses/OFL-GoogleSansFlex.txt.
 - Material Symbols by Google, Apache License 2.0.
 - Libraries fetched at build time (Jetpack Compose, OkHttp, Coil, Telephoto, MaterialKolor, jsoup and
   others) keep their own licences.
 
-Title details and recommendations come from the AniList API. Komanoki is not affiliated with AniList
-or with any website it can read from.
+Title details and recommendations come from the AniList API. Komanoki is not affiliated with AniList,
+the other trackers, the Mihon, Tachiyomi and LNReader projects, or any website it can read from.

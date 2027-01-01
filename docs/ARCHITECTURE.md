@@ -8,11 +8,19 @@
 
 ## Sources
 
-`source/Catalog.kt` is the one interface the app reads from. Two adapters implement it:
-`BuiltinCatalog` for the sources in `:source`, `ParserCatalog` for the kotatsu parser library.
-`Catalogs` merges both lists, drops duplicates, and remembers which ones are switched on.
-`ParserContext` gives parsers their network client, bitmaps and a hidden browser for the sites that
-need JavaScript.
+`source/Catalog.kt` is the one interface the app reads from. `SourceCatalog` adapts anything with the Mihon source API: built-in
+sources, extensions, LNReader plugins and sites added by address. `ParserCatalog` adapts the kotatsu parser
+library, `LocalCatalog` files on the device. `Catalogs` merges them, drops duplicates, and remembers which are switched on.
+
+## Extensions
+
+`extension/Stores.kt` reads stores. `Extensions.kt` keeps extension packages in the app's own storage and loads
+them with a class loader that looks in the extension first. Nothing is loaded unless its signature belongs to a store the
+person added, or they trusted it by hand. `Plugins.kt` runs novel plugins in QuickJS, which has no
+access to Android.
+
+Extensions call into the app by name, so `source/consumer-rules.pro` keeps those packages whole. Loosening these rules
+breaks extensions in release builds only; test there.
 
 ## Data
 
@@ -31,6 +39,11 @@ table needs a migration.
    so a 20,000 pixel strip never sits in memory whole.
 
 `Net` measures speed over real transfers. Saved chapters skip steps 1 to 3.
+
+## Updates of the app
+
+`extension/Updater.kt` asks GitHub for the latest release, compares the SHA-256 it lists with the download, and hands the
+file to Android, which accepts it only with the same signing key. Debug builds never update.
 
 ## Downloads
 

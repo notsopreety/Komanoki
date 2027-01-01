@@ -29,7 +29,19 @@ A site that refuses this connection may well accept yours, so none of these were
 
 MangaDex, WeebCentral, Webtoons, Mangakakalot, Atsumaru, ComicK, Comic Asura, Yaksha Scans and Aster Scans.
 
-Everything else is one tap away in the Sources screen. Sources marked as broken are hidden there
+Everything else is one tap away in Browse. Sources marked as broken are hidden there
 until you ask for them, and adult sources until you allow them in Settings.
+
+## Novels
+
+Eleven novel sources are built in. On the same day four worked from listing to text and are on from the start: Baka-Tsuki, WuxiaClick,
+Wuxia Box and NovelFull. FreeWebNovel, Wuxiaworld, NovelCool, MVLEMPYR, Novel Bin, NovelBuddy and NovelFire
+refused or did not answer, and are off.
+
+## Extensions and plugins
+
+Komanoki ships without a store. We tried a few extensions from a public one: Weeb Central, MangaDex and MangaFire worked,
+MangaPill was refused by its site, and Asura Scans asked for a refresh of its chapter list. Of three LNReader plugins, Royal Road worked;
+Novel Updates and Scribble Hub listed nothing.
 
 To repeat the test, see [CONTRIBUTING.md](../CONTRIBUTING.md).
