@@ -1,5 +1,8 @@
 package app.komanoki.work
 
+import app.komanoki.data.friendly
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
 import android.content.ContentResolver
 import android.net.Uri
 import androidx.compose.foundation.layout.size
@@ -54,10 +57,13 @@ class Downloads(
     private val files: PageFiles,
     private val transport: Transport,
     private val settings: Settings,
+    private val folders: Folders,
     private val work: () -> WorkManager,
 ) {
     val queue = db.downloads().queue()
     val saved = db.downloads().saved()
+    /** Why the last copy to the user's own folder failed. */
+    val copyTrouble = MutableStateFlow<String?>(null)
 
     suspend fun add(chapters: List<Chapter>) {
         val now = System.currentTimeMillis()
@@ -103,6 +109,9 @@ class Downloads(
         }
     }
 
+    /** Frees the space of chapters that were read. Returns how many went. */
+    suspend fun deleteFinished(): Int = db.downloads().finished().also { delete(it) }.size
+
     suspend fun deleteTitle(mangaId: Long) = delete(db.chapters().list(mangaId).filter { it.downloaded })
 
     /** Fetches every page of one chapter. Pages already on the device are kept, so a retry continues. */
@@ -135,6 +144,9 @@ class Downloads(
         }.awaitAll()
         db.chapters().setDownloaded(chapter.id, true)
         db.downloads().remove(listOf(chapter.id))
+        val s = settings.state.value
+        // The chapter is safe in the app either way, so a full or missing folder must not fail the download.
+        if (s.copyFolder.isNotEmpty()) copyTrouble.value = try { folders.copy(s.copyFolder, s.copyAs, manga, chapter, files.list(chapter), ::extension); null } catch (e: CancellationException) { throw e } catch (e: Exception) { e.friendly() }
     }
 
     /** Writes saved chapters as one CBZ, which most comic readers open. */

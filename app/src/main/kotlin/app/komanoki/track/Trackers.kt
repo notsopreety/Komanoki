@@ -1,5 +1,7 @@
 package app.komanoki.track
 
+import app.komanoki.data.secret
+import java.security.MessageDigest
 import android.content.SharedPreferences
 import android.net.Uri
 import android.util.Base64
@@ -71,6 +73,12 @@ abstract class Tracker(val id: Int, val name: String, val login: Login, protecte
     abstract suspend fun write(track: Track): Track
     abstract suspend fun delete(track: Track)
 
+    /** True when [mine] works. */
+    open val lists: Boolean get() = false
+    /** Everything on the user's list. The tracks belong to no title yet. */
+    open suspend fun mine(): List<Pair<Hit, Track>> = emptyList()
+    protected fun entry(hit: Hit, status: TrackStatus, progress: Float, score: Int, entryId: Long? = null) = hit to Track(mangaId = 0, service = id, remoteId = hit.id, title = hit.title, url = hit.url, total = hit.total, status = status, progress = progress, score = score, entryId = entryId)
+
     open fun authUrl(): String = error("$name has no login page")
     open suspend fun finish(link: Uri) {}
     open suspend fun signIn(user: String, password: String) {}
@@ -92,7 +100,7 @@ data class Account(val token: String, val refresh: String = "", val expires: Lon
 
 class Trackers(private val db: Db, private val settings: Settings, private val prefs: SharedPreferences, private val scope: CoroutineScope, private val http: () -> OkHttpClient) {
     internal val json = Json { ignoreUnknownKeys = true }
-    val all: List<Tracker> = listOf(AniList(this), MyAnimeList(this), Kitsu(this), MangaUpdates(this), Bangumi(this), Shikimori(this))
+    val all: List<Tracker> = listOf(AniList(this), MyAnimeList(this), Kitsu(this), MangaUpdates(this), Bangumi(this), Shikimori(this), MangaBaka(this), Hardcover(this), ComicK(this))
     val accounts = MutableStateFlow(all.mapNotNull { x -> prefs.getString("account${x.id}", null)?.let { x.id to json.decodeFromString(Account.serializer(), it) } }.toMap())
 
     fun get(id: Int) = all.first { it.id == id }
@@ -144,6 +152,7 @@ class Trackers(private val db: Db, private val settings: Settings, private val p
     fun finished(mangaId: Long, number: Float) {
         if (number < 0 || !settings.state.value.trackOnRead || settings.state.value.incognito) return
         scope.launch {
+            if (db.manga().get(mangaId)?.let { settings.state.value.secret(it) } != false) return@launch
             db.tracks().of(mangaId).filter { number > it.progress }.forEach { old ->
                 val now = System.currentTimeMillis()
                 val done = old.total > 0 && number >= old.total
@@ -170,6 +179,7 @@ private val JsonType = "application/json".toMediaType()
 private fun body(build: JsonObjectBuilder.() -> Unit) = buildJsonObject(build).toString().toRequestBody(JsonType)
 private fun day(at: Long): LocalDate = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).toLocalDate()
 private fun millis(date: String?): Long = runCatching { LocalDate.parse(date!!.take(10)).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() }.getOrDefault(0)
+private fun challenge(verifier: String) = Base64.encodeToString(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray()), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
 private fun verifier() = Base64.encodeToString(ByteArray(48).also { SecureRandom().nextBytes(it) }, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
 
 private class AniList(t: Trackers) : Tracker(1, "AniList", Login.Browser, t) {
@@ -215,6 +225,17 @@ private class AniList(t: Trackers) : Tracker(1, "AniList", Login.Browser, t) {
             put("m", track.remoteId); put("p", track.progress.toInt()); put("s", names.first { it.first == track.status }.second); put("r", track.score); fuzzy("a", track.startedAt); fuzzy("z", track.finishedAt)
         }
         return track.copy(entryId = e["SaveMediaListEntry"]["id"].long())
+    }
+
+    override val lists get() = true
+    override suspend fun mine() = ask("query(\$u: Int) { MediaListCollection(userId: \$u, type: MANGA) { lists { isCustomList entries { id status progress score(format: POINT_100) media { id siteUrl chapters title { userPreferred } coverImage { large } } } } } }") {
+        put("u", account!!.userId.toInt())
+    }["MediaListCollection"]["lists"].list().filter { it["isCustomList"].text() != "true" }.flatMap { it["entries"].list() }.map { e ->
+        val m = e["media"]
+        entry(
+            Hit(m["id"].long()!!, m["title"]["userPreferred"].text().orEmpty(), m["siteUrl"].text().orEmpty(), m["coverImage"]["large"].text(), m["chapters"].long()?.toInt() ?: 0, ""),
+            names.firstOrNull { it.second == e["status"].text() }?.first ?: TrackStatus.Reading, e["progress"].num() ?: 0f, e["score"].num()?.toInt() ?: 0, e["id"].long(),
+        )
     }
 
     override suspend fun delete(track: Track) {
@@ -275,6 +296,23 @@ private class MyAnimeList(t: Trackers) : Tracker(2, "MyAnimeList", Login.Browser
             .add("start_date", if (track.startedAt > 0) "${day(track.startedAt)}" else "").add("finish_date", if (track.finishedAt > 0) "${day(track.finishedAt)}" else "")
         call(Request.Builder().url("$api/manga/${track.remoteId}/my_list_status").put(form.build()))
         return track
+    }
+
+    override val lists get() = true
+    override suspend fun mine(): List<Pair<Hit, Track>> {
+        val out = ArrayList<Pair<Hit, Track>>()
+        var next: String? = "$api/users/@me/mangalist?fields=list_status,num_chapters&nsfw=true&limit=500"
+        while (next != null) {
+            val r = call(Request.Builder().url(next))
+            r["data"].list().forEach { row ->
+                val n = row["node"]
+                val (hit, blank) = entry(Hit(n["id"].long()!!, n["title"].text().orEmpty(), "https://myanimelist.net/manga/${n["id"].text()}", n["main_picture"]["large"].text(), n["num_chapters"].long()?.toInt() ?: 0, ""), TrackStatus.Reading, 0f, 0)
+                out += hit to parse(blank, row["list_status"])
+            }
+            // The key goes along, so only their own address is followed.
+            next = r["paging"]["next"].text()?.takeIf { it.startsWith("$api/") }
+        }
+        return out
     }
 
     override suspend fun delete(track: Track) { call(Request.Builder().url("$api/manga/${track.remoteId}/my_list_status").delete()) }
@@ -347,13 +385,33 @@ private class Kitsu(t: Trackers) : Tracker(3, "Kitsu", Login.Password, t) {
         return track.copy(entryId = entry ?: r["data"]["id"].long())
     }
 
+    override val lists get() = true
+    override suspend fun mine(): List<Pair<Hit, Track>> {
+        val out = ArrayList<Pair<Hit, Track>>()
+        while (true) {
+            val r = call(get("$api/library-entries?filter[kind]=manga&filter[user_id]=${account!!.userId}&include=manga&page[limit]=100&page[offset]=${out.size}"))
+            val titles = r["included"].list().associateBy { it["id"].text() }
+            val rows = r["data"].list()
+            rows.forEach { e ->
+                val a = e["attributes"]
+                val key = e["relationships"]["manga"]["data"]["id"].text()
+                val m = titles[key]["attributes"]
+                out += entry(
+                    Hit(key?.toLongOrNull() ?: 0, m["canonicalTitle"].text().orEmpty(), "https://kitsu.app/manga/$key", m["posterImage"]["medium"].text(), m["chapterCount"].long()?.toInt() ?: 0, ""),
+                    names.firstOrNull { it.second == a["status"].text() }?.first ?: TrackStatus.Reading, a["progress"].num() ?: 0f, (a["ratingTwenty"].long()?.toInt() ?: 0) * 5, e["id"].long(),
+                )
+            }
+            if (rows.size < 100) return out.filter { it.first.id > 0 && it.first.title.isNotEmpty() }
+        }
+    }
+
     override suspend fun delete(track: Track) { (track.entryId ?: read(track)?.entryId)?.let { call(get("$api/library-entries/$it").delete()) } }
 }
 
 private class MangaUpdates(t: Trackers) : Tracker(4, "MangaUpdates", Login.Password, t) {
     private val api = "https://api.mangaupdates.com/v1"
     // Their lists are numbered; there is none for rereading.
-    private val lists = listOf(TrackStatus.Reading, TrackStatus.Planned, TrackStatus.Completed, TrackStatus.Dropped, TrackStatus.OnHold)
+    private val shelves = listOf(TrackStatus.Reading, TrackStatus.Planned, TrackStatus.Completed, TrackStatus.Dropped, TrackStatus.OnHold)
 
     override suspend fun signIn(user: String, password: String) {
         val r = t.send(Request.Builder().url("$api/account/login").put(body { put("username", user); put("password", password) }))
@@ -369,13 +427,13 @@ private class MangaUpdates(t: Trackers) : Tracker(4, "MangaUpdates", Login.Passw
     override suspend fun read(track: Track): Track? = try {
         val r = call(Request.Builder().url("$api/lists/series/${track.remoteId}"))
         val rating = runCatching { call(Request.Builder().url("$api/series/${track.remoteId}/rating"))["rating"].num() }.getOrNull()
-        track.copy(status = lists.getOrElse(r["list_id"].long()?.toInt() ?: 0) { TrackStatus.Reading }, progress = r["status"]["chapter"].num() ?: 0f, score = ((rating ?: 0f) * 10).toInt())
+        track.copy(status = shelves.getOrElse(r["list_id"].long()?.toInt() ?: 0) { TrackStatus.Reading }, progress = r["status"]["chapter"].num() ?: 0f, score = ((rating ?: 0f) * 10).toInt())
     } catch (e: HttpException) {
         if (e.code == 404) null else throw e
     }
 
     override suspend fun write(track: Track): Track {
-        val list = lists.indexOf(if (track.status == TrackStatus.Rereading) TrackStatus.Reading else track.status)
+        val list = shelves.indexOf(if (track.status == TrackStatus.Rereading) TrackStatus.Reading else track.status)
         fun entry(progress: Boolean) = buildJsonArray { addJsonObject { putJsonObject("series") { put("id", track.remoteId) }; put("list_id", list); if (progress) putJsonObject("status") { put("chapter", track.progress.toInt()) } } }.toString().toRequestBody(JsonType)
         if (read(track) == null) call(Request.Builder().url("$api/lists/series").post(entry(false)))
         call(Request.Builder().url("$api/lists/series/update").post(entry(true)))
@@ -463,4 +521,209 @@ private class Shikimori(t: Trackers) : Tracker(6, "Shikimori", Login.Browser, t)
     }
 
     override suspend fun delete(track: Track) { (track.entryId ?: read(track)?.entryId)?.let { call(at("api/v2/user_rates/$it").delete()) } }
+}
+
+// The three below follow the way Kotatsu-Redo (GPL-3.0) talks to these services.
+
+/** Sign-in in the browser where the app proves itself with a one-time secret instead of a stored one. */
+private abstract class Proven(id: Int, name: String, t: Trackers) : Tracker(id, name, Login.Browser, t) {
+    override val needsClient get() = true
+    protected abstract val authorize: String
+    protected abstract val exchange: String
+    protected abstract val scopes: String
+    protected open val extra: Map<String, String> get() = emptyMap()
+    protected abstract suspend fun who(): Pair<String, String>
+    private var proof = ""
+    private var state = ""
+
+    override fun authUrl(): String {
+        proof = verifier()
+        state = verifier().take(24)
+        val all = mapOf("response_type" to "code", "client_id" to client(), "redirect_uri" to redirect, "scope" to scopes, "state" to state, "code_challenge" to challenge(proof), "code_challenge_method" to "S256") + extra
+        return authorize + "?" + all.entries.joinToString("&") { "${it.key}=${Uri.encode(it.value)}" }
+    }
+
+    private suspend fun take(vararg parts: Pair<String, String>) {
+        val form = FormBody.Builder().add("client_id", client())
+        (parts.toList() + extra.toList()).forEach { (k, v) -> form.add(k, v) }
+        val r = t.send(Request.Builder().url(exchange).post(form.build()))
+        val old = account
+        t.setAccount(id, Account(r["access_token"].text() ?: error("$name did not send a key"), r["refresh_token"].text() ?: old?.refresh.orEmpty(), System.currentTimeMillis() + (r["expires_in"].long() ?: 3600) * 1000, old?.user.orEmpty(), old?.userId.orEmpty()))
+    }
+
+    override suspend fun finish(link: Uri) {
+        if (proof.isEmpty() || link.getQueryParameter("state") != state) error("This sign-in did not start here. Try again")
+        take("grant_type" to "authorization_code", "code" to (link.getQueryParameter("code") ?: error("$name did not send a code")), "redirect_uri" to redirect, "code_verifier" to proof)
+        proof = ""
+        val (key, user) = who()
+        t.setAccount(id, account!!.copy(user = user, userId = key))
+    }
+
+    override suspend fun refreshIfNeeded() {
+        val a = account ?: return
+        if (a.refresh.isNotEmpty() && a.expires in 1 until System.currentTimeMillis() + 60_000) take("grant_type" to "refresh_token", "refresh_token" to a.refresh)
+    }
+
+    /** Null where the service says there is no such entry. */
+    protected suspend fun maybe(request: Request.Builder): JsonElement? = try { call(request) } catch (e: HttpException) { if (e.code == 404) null else throw e }
+}
+
+private class MangaBaka(t: Trackers) : Proven(7, "MangaBaka", t) {
+    override val setupUrl get() = "https://mangabaka.org/my/settings/developer"
+    override val authorize get() = "https://mangabaka.org/auth/oauth2/authorize"
+    override val exchange get() = "https://mangabaka.org/auth/oauth2/token"
+    override val scopes get() = "library.read library.write offline_access openid profile"
+    private val api = "https://api.mangabaka.org"
+    private val names = listOf(TrackStatus.Reading to "reading", TrackStatus.Completed to "completed", TrackStatus.OnHold to "paused", TrackStatus.Dropped to "dropped", TrackStatus.Planned to "plan_to_read", TrackStatus.Rereading to "rereading")
+
+    override suspend fun who(): Pair<String, String> {
+        val me = call(Request.Builder().url("$api/v1/my/profile")).let { it["data"] ?: it }
+        return me["id"].text().orEmpty() to (me["nickname"].text() ?: me["preferred_username"].text() ?: me["username"].text() ?: me["name"].text()).orEmpty()
+    }
+
+    private fun hit(s: JsonElement?) = Hit(s["id"].long() ?: 0, s["title"].text().orEmpty(), s["canonical_url"].text() ?: "https://mangabaka.org/${s["id"].text()}", s["cover"]["x250"]["x1"].text(), s["total_chapters"].num()?.toInt() ?: 0, listOfNotNull(s["type"].text(), s["year"].text()).joinToString(" · "))
+
+    override suspend fun search(text: String, novel: Boolean) = call(Request.Builder().url("$api/v1/series/search?q=${Uri.encode(text)}&page=1&limit=20"), account != null)["data"].list().filter { (it["type"].text() == "novel") == novel }.map(::hit)
+
+    private fun status(name: String?) = if (name == "considering") TrackStatus.Planned else names.firstOrNull { it.second == name }?.first ?: TrackStatus.Reading
+
+    override suspend fun read(track: Track): Track? {
+        val e = maybe(Request.Builder().url("$api/v1/my/library/${track.remoteId}"))["data"].takeIf { it is JsonObject } ?: return null
+        return track.copy(status = status(e["state"].text()), progress = e["progress_chapter"].num() ?: 0f, score = e["rating"].num()?.toInt() ?: 0)
+    }
+
+    override suspend fun write(track: Track): Track {
+        val entry = body {
+            put("state", names.first { it.first == track.status }.second)
+            put("progress_chapter", track.progress.toInt())
+            if (track.score > 0) put("rating", track.score)
+        }
+        val r = Request.Builder().url("$api/v1/my/library/${track.remoteId}")
+        call(if (read(track) == null) r.post(entry) else r.put(entry))
+        return track
+    }
+
+    override suspend fun delete(track: Track) { maybe(Request.Builder().url("$api/v1/my/library/${track.remoteId}").delete()) }
+
+    override val lists get() = true
+    override suspend fun mine(): List<Pair<Hit, Track>> {
+        val out = ArrayList<Pair<Hit, Track>>()
+        for (page in 1..200) {
+            val r = call(Request.Builder().url("$api/v2/my/library?page=$page&limit=50&schema=full"))
+            val rows = r["data"].list()
+            rows.forEach { row -> val e = row["entry"] ?: row; out += entry(hit(row["series"] ?: row["Series"]), status(e["state"].text()), e["progress_chapter"].num() ?: 0f, e["rating"].num()?.toInt() ?: 0) }
+            if (rows.isEmpty() || r["pagination"]["next"].let { it == null || it is JsonNull }) break
+        }
+        return out.filter { it.first.id > 0 }
+    }
+}
+
+/** A shelf for books. It knows pages rather than chapters, so only the list, the score and finishing are kept in step. */
+private class Hardcover(t: Trackers) : Tracker(8, "Hardcover", Login.Token, t) {
+    override val setupUrl get() = "https://hardcover.app/account/api"
+    private val numbers = listOf(TrackStatus.Planned to 1, TrackStatus.Reading to 2, TrackStatus.Completed to 3, TrackStatus.OnHold to 4, TrackStatus.Dropped to 5)
+    private fun status(n: Long?) = numbers.firstOrNull { it.second.toLong() == n }?.first ?: TrackStatus.Reading
+    private fun number(s: TrackStatus) = numbers.firstOrNull { it.first == s }?.second ?: 2
+
+    private suspend fun ask(query: String, vars: JsonObjectBuilder.() -> Unit = {}): JsonElement? {
+        val r = call(Request.Builder().url("https://api.hardcover.app/v1/graphql").post(body { put("query", query); putJsonObject("variables", vars) }))
+        r["errors"].list().firstOrNull()?.let { error("Hardcover: ${it["message"].text()}") }
+        return r["data"]
+    }
+
+    override suspend fun signIn(user: String, password: String) {
+        // Their page shows the key with "Bearer" in front.
+        val key = password.trim().removePrefix("Bearer ").trim()
+        t.setAccount(id, Account(key))
+        try {
+            val me = ask("{ me { id username } }")["me"].let { it.list().firstOrNull() ?: it }
+            t.setAccount(id, Account(key, user = me["username"].text().orEmpty(), userId = me["id"].text() ?: error("Hardcover did not accept that")))
+        } catch (e: Exception) {
+            t.setAccount(id, null)
+            throw e
+        }
+    }
+
+    override suspend fun search(text: String, novel: Boolean) = ask("query(\$q: String!) { search(query: \$q, query_type: \"Book\", per_page: 20, page: 1) { results } }") { put("q", text) }["search"]["results"]["hits"].list().map { it["document"] }.mapNotNull {
+        Hit(it["id"].long() ?: return@mapNotNull null, it["title"].text().orEmpty(), "https://hardcover.app/books/${it["slug"].text() ?: it["id"].text()}", it["image"]["url"].text(), 0, listOfNotNull(it["author_names"].list().firstOrNull().text(), it["release_year"].text()).joinToString(" · "))
+    }
+
+    override suspend fun read(track: Track): Track? {
+        val e = ask("query(\$u: Int!, \$b: Int!) { user_books(where: {user_id: {_eq: \$u}, book_id: {_eq: \$b}}, limit: 1) { id status_id rating } }") { put("u", account!!.userId.toInt()); put("b", track.remoteId.toInt()) }["user_books"].list().firstOrNull() ?: return null
+        return track.copy(entryId = e["id"].long(), status = status(e["status_id"].long()), score = ((e["rating"].num() ?: 0f) * 20).toInt())
+    }
+
+    override suspend fun write(track: Track): Track {
+        val there = read(track)?.entryId
+        val entry: JsonObjectBuilder.() -> Unit = {
+            put("status_id", number(track.status))
+            // Half stars are the finest they take.
+            if (track.score > 0) put("rating", (track.score / 10) / 2.0)
+        }
+        val r = if (there == null) ask("mutation(\$o: UserBookCreateInput!) { insert_user_book(object: \$o) { id error } }") { putJsonObject("o") { put("book_id", track.remoteId.toInt()); entry() } }["insert_user_book"]
+        else ask("mutation(\$i: Int!, \$o: UserBookUpdateInput!) { update_user_book(id: \$i, object: \$o) { id error } }") { put("i", there.toInt()); putJsonObject("o", entry) }["update_user_book"]
+        r["error"].text()?.takeIf { it.isNotBlank() }?.let { error("Hardcover: $it") }
+        return track.copy(entryId = there ?: r["id"].long())
+    }
+
+    override suspend fun delete(track: Track) {
+        val entry = read(track)?.entryId ?: return
+        ask("mutation(\$i: Int!) { delete_user_book(id: \$i) { id } }") { put("i", entry.toInt()) }
+    }
+
+    override val lists get() = true
+    override suspend fun mine(): List<Pair<Hit, Track>> {
+        val out = ArrayList<Pair<Hit, Track>>()
+        while (true) {
+            val rows = ask("query(\$u: Int!, \$o: Int!) { user_books(where: {user_id: {_eq: \$u}}, limit: 200, offset: \$o, order_by: {id: asc}) { id status_id rating book { id title slug image { url } } } }") { put("u", account!!.userId.toInt()); put("o", out.size) }["user_books"].list()
+            rows.forEach { e -> val b = e["book"]; out += entry(Hit(b["id"].long() ?: 0, b["title"].text().orEmpty(), "https://hardcover.app/books/${b["slug"].text()}", b["image"]["url"].text(), 0, ""), status(e["status_id"].long()), 0f, ((e["rating"].num() ?: 0f) * 20).toInt(), e["id"].long()) }
+            if (rows.size < 200) return out.filter { it.first.id > 0 }
+        }
+    }
+}
+
+private class ComicK(t: Trackers) : Proven(9, "ComicK", t) {
+    override val setupUrl get() = "https://comick.dev/settings"
+    override val authorize get() = "https://comick.dev/api/auth/oauth2/authorize"
+    override val exchange get() = "https://comick.dev/api/auth/oauth2/token"
+    override val scopes get() = "library:read library:write offline_access"
+    private val api = "https://api.comick.dev/integrations/v1"
+    override val extra get() = mapOf("resource" to api)
+    private val numbers = listOf(TrackStatus.Reading to 1, TrackStatus.Completed to 2, TrackStatus.OnHold to 3, TrackStatus.Dropped to 4, TrackStatus.Planned to 5)
+
+    // Their ids are eight letters that stand for six bytes, which fit a number.
+    private fun name(id: Long) = Base64.encodeToString(ByteArray(6) { (id shr (40 - it * 8)).toByte() }, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+    private fun id(name: String?): Long? = runCatching { Base64.decode(name, Base64.URL_SAFE).also { require(it.size == 6) }.fold(0L) { n, b -> (n shl 8) or (b.toLong() and 0xff) } }.getOrNull()
+
+    override suspend fun who(): Pair<String, String> {
+        val me = call(Request.Builder().url("$api/me")).let { it["data"] ?: it }
+        return me["id"].text().orEmpty() to me["username"].text().orEmpty()
+    }
+
+    override suspend fun search(text: String, novel: Boolean) = if (novel) emptyList() else call(Request.Builder().url("$api/titles?q=${Uri.encode(text)}&media_type=manga&limit=20"), account != null)["data"].list().mapNotNull {
+        Hit(id(it["hid"].text()) ?: return@mapNotNull null, it["title"].text().orEmpty(), it["url"].text() ?: "https://comick.dev/comic/${it["hid"].text()}", it["cover_url"].text(), 0, it["year"].text().orEmpty())
+    }
+
+    private fun parse(track: Track, e: JsonElement?) = track.copy(status = numbers.firstOrNull { it.second.toLong() == e["status"].long() }?.first ?: TrackStatus.Reading, progress = e["progress"]["number"].num() ?: 0f, score = ((e["rating"].num() ?: 0f) * 10).toInt())
+
+    override suspend fun read(track: Track): Track? = maybe(Request.Builder().url("$api/me/library/${name(track.remoteId)}"))["data"].takeIf { it is JsonObject }?.let { parse(track, it) }
+
+    override suspend fun write(track: Track): Track {
+        val r = Request.Builder().url("$api/me/library/${name(track.remoteId)}")
+        val entry = body {
+            put("status", numbers.firstOrNull { it.first == track.status }?.second ?: 1)
+            if (track.score >= 10) put("rating", track.score / 10)
+            if (track.progress > 0) putJsonObject("progress") { put("number", "${track.progress.toInt()}") } else put("progress", JsonNull)
+        }
+        call(if (read(track) == null) r.put(entry) else r.patch(entry))
+        return track
+    }
+
+    override suspend fun delete(track: Track) { maybe(Request.Builder().url("$api/me/library/${name(track.remoteId)}").delete()) }
+
+    override val lists get() = true
+    override suspend fun mine() = call(Request.Builder().url("$api/me/library"))["data"].list().mapNotNull { e ->
+        val (hit, blank) = entry(Hit(id(e["hid"].text()) ?: return@mapNotNull null, e["title"].text().orEmpty(), e["url"].text() ?: "https://comick.dev/comic/${e["hid"].text()}", e["cover_url"].text(), 0, ""), TrackStatus.Reading, 0f, 0)
+        hit to parse(blank, e)
+    }
 }

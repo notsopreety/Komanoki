@@ -1,5 +1,8 @@
 package app.komanoki.data
 
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withTimeout
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import app.komanoki.source.ParserCatalog
 import kotlinx.coroutines.TimeoutCancellationException
 import app.komanoki.source.Origin
@@ -33,7 +36,7 @@ import uy.kohesive.injekt.api.get
 data class Listing(val items: List<Manga>, val hasNext: Boolean)
 
 /** The one place that turns source models into stored rows. */
-class Library(private val db: Db, private val catalogs: Catalogs, private val files: PageFiles) {
+class Library(private val db: Db, private val catalogs: Catalogs, private val files: PageFiles, private val arrived: suspend (Long) -> Unit = {}) {
     private val manga = db.manga()
     private val chapters = db.chapters()
 
@@ -79,6 +82,25 @@ class Library(private val db: Db, private val catalogs: Catalogs, private val fi
     }
 
     /** Fetches details and chapters. Reading progress is preserved. Returns how many chapters are new. */
+    /** The title an address of some website leads to, or null when no source knows it. */
+    suspend fun fromLink(address: String): Manga? = io {
+        val url = address.toHttpUrlOrNull() ?: return@io null
+        manga.byPublicUrl(address.trimEnd('/'))?.let { return@io it }
+        // Sources in use come first, so the title opens in the one the user knows.
+        catalogs.byHost(url.host).forEach { s ->
+            val path = url.encodedPath + url.encodedQuery?.let { "?$it" }.orEmpty()
+            // Sites add the name behind the number, and some sources write addresses in a shorter way of their own.
+            val parts = url.pathSegments.filter { it.isNotEmpty() }
+            val ways = listOfNotNull(parts.getOrNull(1)?.let { "/manga/$it" }.takeIf { url.host == "mangadex.org" }, path, if (parts.size > 2) "/${parts[0]}/${parts[1]}" else null)
+            ways.forEach { way ->
+                val row = runCatching { withTimeout(15_000) { s.details(Manga(source = s.info.id, url = way, title = "")).manga } }.getOrNull()
+                if (row != null && row.title.isNotBlank()) return@io manga.upsertListing(s.info.id, listOf(row.copy(id = 0, url = way, publicUrl = address))).first()
+            }
+        }
+        val (source, row) = withTimeoutOrNull(40_000) { catalogs.resolve(url) } ?: return@io null
+        manga.upsertListing(source, listOf(row)).first()
+    }
+
     suspend fun refresh(id: Long): Int = io {
         val row = manga.get(id) ?: return@io 0
         val result = asked(row.source) { it.details(row) }
@@ -111,6 +133,7 @@ class Library(private val db: Db, private val catalogs: Catalogs, private val fi
                 fetchedAt = System.currentTimeMillis(),
             ),
         )
+        arrived(id)
         fresh
     }
 

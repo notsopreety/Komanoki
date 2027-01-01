@@ -1,5 +1,6 @@
 package app.komanoki.source
 
+import app.komanoki.novel.Convert
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -107,7 +108,18 @@ class LocalCatalog(app: Context, private val novels: Boolean) : Catalog {
                 val name = app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "Book"
                 val temp = File(app.cacheDir, "import")
                 app.contentResolver.openInputStream(uri)!!.use { input -> temp.outputStream().use(input::copyTo) }
-                val epub = runCatching { ZipFile(temp).use { it.getEntry("META-INF/container.xml") != null } }.getOrElse { temp.delete(); error("$name is not an EPUB, CBZ or ZIP file") }
+                val plain = name.substringBeforeLast('.').replace('/', ' ')
+                if (temp.inputStream().use { s -> ByteArray(5).also { s.read(it) } }.decodeToString() == "%PDF-") {
+                    val drawn = File(app.cacheDir, "import.cbz")
+                    try { Convert.pdfToCbz(temp, drawn); drawn.copyTo(temp, true) } finally { drawn.delete() }
+                } else if (name.endsWith(".txt", true)) {
+                    val made = dir.resolve("${UUID.randomUUID()}.epub")
+                    try { Convert.textToEpub(temp, plain, made) } catch (e: Exception) { made.delete(); temp.delete(); throw e }
+                    books++
+                    temp.delete()
+                    return@forEach
+                }
+                val epub = runCatching { ZipFile(temp).use { it.getEntry("META-INF/container.xml") != null } }.getOrElse { temp.delete(); error("$name is not an EPUB, CBZ, ZIP, PDF or text file") }
                 if (epub) { temp.copyTo(dir.resolve("${UUID.randomUUID()}.epub")); books++ }
                 else {
                     val base = name.substringBeforeLast('.')

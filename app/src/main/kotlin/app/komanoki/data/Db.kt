@@ -199,6 +199,7 @@ data class Session(
 
 /** A suggestion the user does not want to see again. */
 @Entity(tableName = "dismissed")
+@Serializable
 data class Dismissed(@PrimaryKey val name: String, val title: String, val genres: String, val at: Long)
 
 /** How well a source has been answering on this device. Old answers fade. */
@@ -314,6 +315,9 @@ interface MangaDao {
 
     @Update
     suspend fun update(manga: Manga)
+
+    @Query("SELECT * FROM manga WHERE RTRIM(publicUrl, '/') = :url ORDER BY inLibrary DESC LIMIT 1")
+    suspend fun byPublicUrl(url: String): Manga?
 
     /** Titles seen before whose name has [text] in it, known ones first. */
     @Query("SELECT title FROM manga WHERE novel = :novel AND (adult = 0 OR :adult) AND title LIKE '%' || :text || '%' GROUP BY title ORDER BY MAX(inLibrary) DESC, MAX(lastReadAt) DESC, LENGTH(title) LIMIT 8")
@@ -525,6 +529,10 @@ interface DownloadDao {
         WHERE c.downloaded = 1 GROUP BY m.id ORDER BY m.title""",
     )
     fun saved(): Flow<List<SavedTitle>>
+
+    /** Saved chapters that were finished and are not kept on purpose. */
+    @Query("SELECT * FROM chapter WHERE downloaded = 1 AND read = 1 AND bookmarked = 0")
+    suspend fun finished(): List<Chapter>
 }
 
 @Dao
@@ -620,6 +628,9 @@ interface TrackDao {
     @Query("SELECT * FROM track")
     fun all(): Flow<List<Track>>
 
+    @Query("SELECT * FROM track")
+    suspend fun everything(): List<Track>
+
     @Query("SELECT * FROM track WHERE pending = 1")
     suspend fun pending(): List<Track>
 
@@ -634,6 +645,9 @@ interface TrackDao {
 interface QuoteDao {
     @Query("SELECT * FROM quote WHERE mangaId = :mangaId ORDER BY at DESC")
     fun of(mangaId: Long): Flow<List<Quote>>
+
+    @Query("SELECT * FROM quote WHERE mangaId = :mangaId")
+    suspend fun list(mangaId: Long): List<Quote>
 
     @Insert
     suspend fun add(quote: Quote)
@@ -654,6 +668,9 @@ interface MarkDao {
 
     @Query("SELECT page FROM page_mark WHERE chapterId = :chapterId")
     fun pages(chapterId: Long): Flow<List<Int>>
+
+    @Query("SELECT * FROM page_mark WHERE mangaId = :mangaId")
+    suspend fun list(mangaId: Long): List<PageMark>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun add(mark: PageMark)
@@ -684,6 +701,9 @@ interface TasteDao {
 
     @Query("SELECT * FROM session WHERE startedAt >= :from AND startedAt < :until ORDER BY startedAt")
     suspend fun sessions(from: Long, until: Long): List<Session>
+
+    @Query("SELECT * FROM session WHERE mangaId = :mangaId")
+    suspend fun of(mangaId: Long): List<Session>
 
     @Query("SELECT MIN(startedAt) FROM session")
     suspend fun first(): Long?

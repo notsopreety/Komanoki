@@ -1,5 +1,8 @@
 package app.komanoki.ui.settings
 
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableIntStateOf
+import app.komanoki.work.BackupWorker
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.komanoki.work.SuggestWorker
 import app.komanoki.widget.ReadingWidget
@@ -173,14 +176,18 @@ private fun rememberPages(go: Go, say: (String) -> Unit): List<SettingsDef> {
     val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) attempt { "Restored ${c.backup.read(context.contentResolver.openInputStream(uri) ?: error("Could not open that file"))} titles" }
     }
-    val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) {
-            context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-            set { copy(syncFolder = uri.toString()) }
-            SyncWorker.schedule(context, true)
-            attempt { c.sync.run() }
-        }
+    val folder = rememberFolderPicker { uri ->
+        set { copy(syncFolder = uri) }
+        SyncWorker.schedule(context)
+        attempt { c.sync.run() }
     }
+    val backupFolder = rememberFolderPicker { uri ->
+        set { copy(backupFolder = uri, backupEvery = backupEvery.takeIf { it > 0 } ?: 7) }
+        BackupWorker.schedule(context)
+    }
+    val copyFolder = rememberFolderPicker { uri -> set { copy(copyFolder = uri) } }
+    var round by remember { mutableIntStateOf(0) }
+    val kept by produceState(emptyList<Store>(), round) { value = stores(c) }
     var clear by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     clear?.let { (what, run) -> Confirm("Are you sure?", what, "Clear", R.drawable.ic_delete_sweep, { clear = null }, run) }
 
@@ -307,20 +314,33 @@ private fun rememberPages(go: Go, say: (String) -> Unit): List<SettingsDef> {
                 Item.Toggle("Save new chapters", "When a check finds them, for titles in your library", R.drawable.ic_download, s.downloadNew) { v -> set { copy(downloadNew = v) } },
                 Item.Choice("Save ahead while reading", listOf("Off", "Next chapter", "Next 3", "Next 5", "Next 10"), Ahead.indexOf(s.downloadAhead).coerceAtLeast(0), R.drawable.ic_fast_forward) { i -> set { copy(downloadAhead = Ahead[i]) } },
                 Item.Toggle("Delete after reading", "Bookmarked chapters stay", R.drawable.ic_delete, s.deleteAfterRead) { v -> set { copy(deleteAfterRead = v) } },
+                Item.Action("Delete chapters you have read", "Bookmarked chapters stay", R.drawable.ic_delete_sweep) { clear = "Saved chapters you finished leave this device. You can download them again." to { attempt { val n = c.downloads.deleteFinished(); if (n == 1) "1 chapter deleted" else "$n chapters deleted" } } },
                 Item.Action("Downloads", if (sizes.second < 0) "Measuring" else Formatter.formatShortFileSize(context, sizes.second), R.drawable.ic_folder) { go.to(DownloadsKey) },
             )),
+            Group("Copies in a folder of yours", buildList {
+                if (s.copyFolder.isEmpty()) add(Item.Action("Also save chapters to a folder", "For other readers, a computer or a memory card", R.drawable.ic_folder) { copyFolder() })
+                else {
+                    add(Item.Action("Folder for copies", folderName(s.copyFolder), R.drawable.ic_folder) { copyFolder() })
+                    add(choice("Save copies as", s.copyAs, { it.label }, R.drawable.ic_save) { v -> set { copy(copyAs = v) } })
+                    add(Item.Action("Stop making copies", "Files already there stay", R.drawable.ic_close) { set { copy(copyFolder = "") } })
+                }
+            }),
+            Group("Folders with your own books", listOf(Item.Custom("Folders with your own books: watched for new files") { WatchedFolders(say) })),
             Group("Images on slow connections", listOf(
                 choice("Image size", s.quality, { it.label }, R.drawable.ic_data_saver, { it.hint }) { v -> set { copy(quality = v) } },
+                Item.Toggle("Load less ahead on mobile data", "Three pages instead of ten", R.drawable.ic_data_saver, s.lightAhead) { v -> set { copy(lightAhead = v) } },
+                choice("Smaller images come from", s.imageService, { it.label }, R.drawable.ic_image, { it.hint }) { v -> set { copy(imageService = v) } },
+                Item.Custom("My image server") { ImageServerLine(s) },
                 Item.Custom("About smaller images") {
                     Text(
-                        "Smaller images are made by wsrv.nl, a free image service. It sees the address of each page it shrinks, but not who you are beyond your IP address.",
+                        "Smaller images are made by the service above. It sees the address of each page it shrinks, but not who you are beyond your IP address.",
                         Modifier.padding(8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 },
-                Item.Action("Clear cached images", if (sizes.first < 0) "Measuring" else Formatter.formatShortFileSize(context, sizes.first), R.drawable.ic_storage) {
-                    attempt { withContext(Dispatchers.IO) { c.diskCache.clear(); c.imageLoader.memoryCache?.clear() }; sizes = 0L to sizes.second; "Cleared" }
-                },
             )),
+            Group("Storage", kept.map { k ->
+                Item.Action("Clear ${k.name.replaceFirstChar { it.lowercase() }}", if (k.size == 0L) "Empty" else "${k.body} · ${Formatter.formatShortFileSize(context, k.size)}", k.icon, k.size > 0) { attempt { withContext(Dispatchers.IO) { k.clear?.invoke() }; round++; "Cleared" } }
+            }),
         )),
         SettingsDef("sources", "Sources and extensions", "Languages, adult titles, stores", R.drawable.ic_extension, listOf(
             Group("Built-in sources", listOf(
@@ -338,11 +358,15 @@ private fun rememberPages(go: Go, say: (String) -> Unit): List<SettingsDef> {
                 Item.Action("Forget trusted extensions", "Those not vouched for by a store need your trust again", R.drawable.ic_verified) { clear = "Extensions you trusted by hand stop working until you trust them again." to { c.extensions.forgetTrust() } },
             )),
         )),
-        SettingsDef("tracking", "Tracking", "Keep other services up to date", R.drawable.ic_sync, listOf(
+        SettingsDef("tracking", "Tracking", "Keep other services up to date", R.drawable.ic_sync, listOfNotNull(
             Group("Services", listOf(
                 Item.Action("Accounts", "Connect AniList, MyAnimeList, Kitsu and more", R.drawable.ic_account_circle) { go.to(TrackersKey) },
                 Item.Toggle("Update progress after reading", null, R.drawable.ic_done_all, s.trackOnRead) { v -> set { copy(trackOnRead = v) } },
                 Item.Toggle("Offer tracking for new titles", "When you save something to your library", R.drawable.ic_add, s.trackOnAdd) { v -> set { copy(trackOnAdd = v) } },
+            )),
+            if (!c.discord.available) null else Group("Discord", listOf(
+                Item.Toggle("Show what I read on Discord", "Through the Discord app on this device. Adult titles are never shown", R.drawable.ic_group, s.discord) { v -> set { copy(discord = v) }; if (!v) c.discord.stop() },
+                Item.Toggle("Leave out the title", "Only says that you are reading", R.drawable.ic_visibility_off, s.discordPrivate, s.discord) { v -> set { copy(discordPrivate = v) } },
             )),
         )),
         SettingsDef("privacy", "Privacy and security", "App lock, incognito", R.drawable.ic_lock, listOf(
@@ -360,13 +384,14 @@ private fun rememberPages(go: Go, say: (String) -> Unit): List<SettingsDef> {
                 Item.Action("Sign out of all websites", "Deletes cookies", R.drawable.ic_public) { CookieManager.getInstance().removeAllCookies(null); say("Cookies deleted") },
             )),
         )),
-        SettingsDef("network", "Network", "Secure DNS, browser identity", R.drawable.ic_dns, listOf(
+        SettingsDef("network", "Network", "Secure DNS, proxy, browser identity", R.drawable.ic_dns, listOf(
             Group("Connection", listOf(
                 Item.Choice("Secure DNS", Dns.map { it.first }, Dns.indexOfFirst { it.second == s.dns }.coerceAtLeast(0), R.drawable.ic_dns) { i ->
                     set { copy(dns = Dns[i].second) }
                     context.getSharedPreferences("network", Context.MODE_PRIVATE).edit { putInt("doh_provider", Dns[i].second) }
                     say("Takes effect when Komanoki starts again")
                 },
+                Item.Custom("Proxy: HTTP or SOCKS") { ProxyLine(s, say) },
                 Item.Custom("Browser identity") {
                     var open by remember { mutableStateOf(false) }
                     Line("Browser identity", body = s.userAgent.ifEmpty { "Standard" }, icon = R.drawable.ic_language) { open = true }
@@ -381,13 +406,21 @@ private fun rememberPages(go: Go, say: (String) -> Unit): List<SettingsDef> {
         SettingsDef("data", "Backup and sync", "One file, or a folder of yours", R.drawable.ic_cloud_sync, listOf(
             Group("Backup", listOf(
                 Item.Action("Back up", "Library, shelves, history, trackers, sources and settings", R.drawable.ic_save) { save.launch("komanoki-${LocalDate.now()}.json") },
-                Item.Action("Restore", "Adds to what is here. Also reads Tachiyomi and Mihon backups", R.drawable.ic_upload_file) { restore.launch(arrayOf("*/*")) },
+                Item.Action("Restore", "Adds to what is here. Also reads Kotatsu, Tachiyomi and Mihon backups", R.drawable.ic_upload_file) { restore.launch(arrayOf("*/*")) },
             )),
+            Group("Backups by themselves", buildList {
+                add(Item.Action("Folder", if (s.backupFolder.isEmpty()) "Choose where backups go" else folderName(s.backupFolder), R.drawable.ic_folder) { backupFolder() })
+                add(Item.Custom("Send backups to Telegram") { TelegramLine(1, 3, say) })
+                add(Item.Choice("How often to back up", BackupDays.map { if (it == 0) "Never" else if (it == 1) "Every day" else "Every $it days" }, BackupDays.indexOf(s.backupEvery).coerceAtLeast(0), R.drawable.ic_schedule) { i -> set { copy(backupEvery = BackupDays[i]) }; BackupWorker.schedule(context) })
+                add(Item.Choice("Backups to keep", Keeps.map { "The last $it" }, Keeps.indexOf(s.backupKeep).coerceAtLeast(0), R.drawable.ic_storage) { i -> set { copy(backupKeep = Keeps[i]) } })
+                add(Item.Action("Make one now", if (s.backupAt == 0L) "None made yet" else "Last ${DateUtils.getRelativeTimeSpanString(s.backupAt)}", R.drawable.ic_save) { attempt { c.autoBackup.run() } })
+            }),
+            Group("Kotatsu", listOf(Item.Custom("Kotatsu sync server") { KotatsuSyncLine(say) })),
             Group("Sync between devices", buildList {
-                if (s.syncFolder.isEmpty()) add(Item.Action("Choose a folder", "Pick one that Drive, Nextcloud, Syncthing or similar keeps in sync. Your devices meet there; no Komanoki account needed", R.drawable.ic_cloud_sync) { folder.launch(null) })
+                if (s.syncFolder.isEmpty()) add(Item.Action("Choose a folder", "Pick one that Drive, Nextcloud, Syncthing or similar keeps in sync. Your devices meet there; no Komanoki account needed", R.drawable.ic_cloud_sync) { folder() })
                 else {
                     add(Item.Action("Sync now", if (s.syncedAt == 0L) "Not yet" else "Last ${DateUtils.getRelativeTimeSpanString(s.syncedAt)}", R.drawable.ic_sync) { attempt { c.sync.run() } })
-                    add(Item.Action("Stop syncing", Uri.decode(s.syncFolder).substringAfterLast(':').ifEmpty { "Chosen folder" }, R.drawable.ic_close) { set { copy(syncFolder = "") }; SyncWorker.schedule(context, false) })
+                    add(Item.Action("Stop syncing", folderName(s.syncFolder), R.drawable.ic_close) { set { copy(syncFolder = "") }; SyncWorker.schedule(context) })
                 }
             }),
             Group("Library list", listOf(
@@ -479,6 +512,8 @@ private fun TapGrid(s: AppSettings, set: (AppSettings.() -> AppSettings) -> Unit
     }
 }
 
+private val BackupDays = listOf(0, 1, 2, 7, 14, 30)
+private val Keeps = listOf(1, 3, 5, 10, 30)
 private val Hours = listOf(3, 6, 8, 12, 24, 48, 168)
 private val Ahead = listOf(0, 1, 3, 5, 10)
 private val Delays = listOf(0, 1, 5, 15, 60)

@@ -135,6 +135,10 @@ class AtsumaruSource(
 
     // =========================== Details ===========================
 
+    override fun getMangaUrl(manga: SManga): String = "$baseUrl/manga/${manga.url.removePrefix("/manga/").removePrefix("/")}"
+
+    override fun getChapterUrl(chapter: SChapter): String = "$baseUrl/read/${chapter.url}"
+
     override fun mangaDetailsRequest(manga: SManga): Request {
         val mangaId = manga.url.removePrefix("/manga/").removePrefix("/")
         return GET("$baseUrl/api/manga/page?id=$mangaId", headers)

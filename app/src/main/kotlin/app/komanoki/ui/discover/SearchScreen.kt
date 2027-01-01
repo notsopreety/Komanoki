@@ -171,6 +171,15 @@ fun SearchScreen(initial: String, go: Go) {
         query = text
         hints = emptyList()
         keyboard?.hide()
+        if (Regex("""https?://\S+""").matches(text.trim())) {
+            hints = listOf("Looking for that title")
+            scope.launch {
+                val m = runCatching { container.library.fromLink(text.trim()) }.getOrNull()
+                hints = if (m == null) listOf("None of the sources knows that page") else emptyList()
+                if (m != null) go.open(m, "link")
+            }
+            return
+        }
         if (by == By.Genre) { if (text.isNotBlank()) go.to(GenreKey(text.trim())) } else vm.search(text, novels, by == By.Author)
     }
     LaunchedEffect(Unit) { container.genres.load() }

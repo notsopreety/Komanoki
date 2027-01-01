@@ -1,5 +1,12 @@
 package app.komanoki
 
+import app.komanoki.discord.Discord
+import app.komanoki.track.Exchange
+import app.komanoki.net.Proxies
+import app.komanoki.data.AutoBackup
+import app.komanoki.data.Kotatsu
+import app.komanoki.work.Folders
+import app.komanoki.opds.Opds
 import eu.kanade.tachiyomi.network.JavaScriptEngine
 import kotlinx.serialization.protobuf.ProtoBuf
 import kotlinx.serialization.json.Json
@@ -86,20 +93,29 @@ class Container(val app: Application) {
     }
     val parserUpdates by lazy { ParserUpdates(prefs("parser_updates"), app.noBackupFilesDir.resolve("parsers"), scope, settings, { net }, { network.client }) }
     val files by lazy { PageFiles(app) }
-    val library by lazy { Library(db, catalogs, files) }
+    val library by lazy { Library(db, catalogs, files) { kotatsu.arrived(it) } }
     val diskCache by lazy { buildDiskCache(app) }
     private val transport by lazy { Transport(net, settings, network.client) }
     val images by lazy { ImageStore(library, diskCache, files, transport, network.client) }
     val imageLoader by lazy { buildImageLoader(app, diskCache, images, lowRam) }
     val insights by lazy { Insights(db, settings, network.client) }
-    val downloads by lazy { Downloads(db, library, files, transport, settings) { WorkManager.getInstance(app) } }
-    val backup by lazy { Backup(db, catalogs, settings, stores, plugins) }
+    val downloads by lazy { Downloads(db, library, files, transport, settings, folders) { WorkManager.getInstance(app) } }
+    val backup by lazy { Backup(db, catalogs, settings, stores, plugins) { kotatsu } }
     val network: NetworkHelper by injectLazy()
 
     val trackers by lazy { Trackers(db, settings, prefs("trackers"), scope) { network.client } }
+    val exchange by lazy { Exchange(this) }
+    val discord by lazy { Discord(app, settings, scope) }
     val sync by lazy { Sync(app, settings, backup) }
     val translation by lazy { Translation(settings, prefs("translators"), app.cacheDir.resolve("translations")) { network.client } }
     val narrator by lazy { Narrator(app, settings, scope) }
+    /** Passwords and keys. Never part of a backup. */
+    val secrets by lazy { prefs("secrets") }
+    val folders by lazy { Folders(app) }
+    val kotatsu by lazy { Kotatsu(db, catalogs, settings, prefs("kotatsu"), secrets) { network.client } }
+    val autoBackup by lazy { AutoBackup(app, settings, backup, secrets) { network.client } }
+    val proxies by lazy { Proxies(settings) { secrets.getString("proxy_password", "").orEmpty() } }
+    val opds by lazy { Opds(app, secrets) { network.client } }
     val news by lazy { News(app) { network.client } }
 
     /** Copies the user's own books in and saves them to the library. */
@@ -155,13 +171,19 @@ class App : Application(), SingletonImageLoader.Factory {
             },
         )
         Injekt.addSingletonFactory {
-            NetworkHelper(this, NetworkPreferences(getSharedPreferences("network", Context.MODE_PRIVATE)))
+            NetworkHelper(this, NetworkPreferences(getSharedPreferences("network", Context.MODE_PRIVATE))) {
+                container.proxies.install()
+                proxySelector(container.proxies).proxyAuthenticator(container.proxies.http)
+            }
         }
         container.scope.launch {
             delay(5_000)
             container.db.manga().prune(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(7))
             container.files.partial.listFiles().orEmpty()
                 .filter { it.lastModified() < System.currentTimeMillis() - TimeUnit.DAYS.toMillis(1) }.forEach { it.delete() }
+            // What could not be sent to a tracker last time.
+            if (container.trackers.accounts.value.isNotEmpty()) container.trackers.retry()
+            if (container.settings.state.value.watched.isNotEmpty()) container.folders.scan(container)
         }
     }
 

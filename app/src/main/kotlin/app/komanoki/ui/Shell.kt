@@ -144,6 +144,8 @@ import uy.kohesive.injekt.api.get
 @Serializable data object DiscoverKey : NavKey
 @Serializable data object MarksKey : NavKey
 @Serializable data object WrapKey : NavKey
+@Serializable data object ServersKey : NavKey
+@Serializable data class ServerKey(val id: String) : NavKey
 @Serializable data class ArticleKey(val url: String) : NavKey
 @Serializable data class SourceSettingsKey(val id: Long) : NavKey
 @Serializable data class ExtensionKey(val pkg: String) : NavKey
@@ -163,6 +165,8 @@ sealed interface Link {
     data class Title(val id: Long) : Link
     data class Search(val text: String) : Link
     data class AddStore(val url: String) : Link
+    /** A page of some website that may be a title. */
+    data class Web(val url: String) : Link
     data object Resume : Link
 }
 
@@ -244,6 +248,14 @@ fun Shell(link: MutableStateFlow<Link?>) {
             is Link.Search -> back.add(SearchKey(to.text))
             is Link.AddStore -> { c.pendingStore.value = to.url; back.add(StoresKey) }
             Link.Resume -> resume()
+            is Link.Web -> scope.launch {
+                Toast.makeText(activity, "Looking for that title", Toast.LENGTH_SHORT).show()
+                val m = runCatching { c.library.fromLink(to.url) }.getOrNull()
+                if (m != null) back.add(DetailKey(m.id, home.name, "link")) else {
+                    Toast.makeText(activity, "None of the sources knows that page", Toast.LENGTH_LONG).show()
+                    back.add(SearchKey(""))
+                }
+            }
         }
     }
 

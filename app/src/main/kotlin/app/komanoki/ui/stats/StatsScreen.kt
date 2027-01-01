@@ -89,7 +89,7 @@ fun StatsScreen(go: Go) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Number(Reading.duration(r.seconds), "Time reading", Modifier.weight(1f)); Number("${r.pages}", "Pages", Modifier.weight(1f)) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Number("$running", if (running == 1) "Day in a row" else "Days in a row", Modifier.weight(1f)); Number("${r.streak}", "Longest run", Modifier.weight(1f))
-                    Number("$chapters", "Chapters, all time", Modifier.weight(1f))
+                    Number("$chapters", "Chapters ever", Modifier.weight(1f))
                 }
             }
         }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -241,7 +242,9 @@ fun <T> Choice(
                     options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
                     else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
                 },
-                modifier = Modifier.weight(1f).semantics { role = Role.RadioButton },
+                // Longer words get more room; four of them need it.
+                modifier = Modifier.weight(if (options.size > 3) label(option).length + 4f else 1f).semantics { role = Role.RadioButton },
+                contentPadding = if (options.size > 3) PaddingValues(horizontal = 10.dp) else ButtonDefaults.contentPaddingFor(ButtonDefaults.MinHeight),
             ) { Text(label(option), maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
     }

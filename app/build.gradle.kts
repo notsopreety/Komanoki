@@ -29,6 +29,8 @@ android {
     // Client ids of trackers that only talk to registered apps. Empty means users enter their own.
     // Source updates are only taken when signed with the private half of this key.
     defaultConfig.buildConfigField("String", "SOURCES_KEY", "\"${providers.gradleProperty("komanoki.sourcesKey").orNull.orEmpty()}\"")
+    // The public number of a Discord application. Empty hides the reading status.
+    defaultConfig.buildConfigField("String", "DISCORD_ID", "\"${providers.gradleProperty("komanoki.discord").orNull.orEmpty()}\"")
     defaultConfig.buildConfigField("String", "ANILIST_CLIENT", "\"${local.getProperty("komanoki.anilist").orEmpty()}\"")
     defaultConfig.buildConfigField("String", "MAL_CLIENT", "\"${local.getProperty("komanoki.mal").orEmpty()}\"")
     val signing = local.getProperty("komanoki.signing")?.let(::File)?.takeIf { it.exists() }
@@ -52,9 +54,13 @@ android {
         }
     }
 
+    // The database test builds an old version from its recorded shape.
+    sourceSets.getByName("androidTest").assets.srcDir("$projectDir/schemas")
+
     buildFeatures {
         compose = true
         buildConfig = true
+        aidl = true
     }
 
     compileOptions {

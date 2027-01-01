@@ -30,8 +30,9 @@ class ReadingTest {
         val m = title("Zyxwv Stats", "Action, Drama")
         val zone = ZoneId.systemDefault()
         fun at(month: Int, day: Int, hour: Int) = LocalDate.of(1999, month, day).atTime(hour, 0).atZone(zone).toInstant().toEpochMilli()
-        val had = c.db.taste().sessions(at(1, 1, 0), at(12, 31, 23)).isNotEmpty()
-        if (!had) listOf(Session(mangaId = m.id, startedAt = at(3, 1, 23), seconds = 600, pages = 20, strip = true), Session(mangaId = m.id, startedAt = at(3, 2, 23), seconds = 1200, pages = 30, strip = false)).forEach { c.db.taste().add(it) }
+        // Sittings of an earlier run belong to a title that may have been tidied away since.
+        c.db.openHelper.writableDatabase.execSQL("DELETE FROM session WHERE startedAt BETWEEN ${at(1, 1, 0)} AND ${at(12, 31, 23)}")
+        listOf(Session(mangaId = m.id, startedAt = at(3, 1, 23), seconds = 600, pages = 20, strip = true), Session(mangaId = m.id, startedAt = at(3, 2, 23), seconds = 1200, pages = 30, strip = false)).forEach { c.db.taste().add(it) }
         val days = listOf(1, 2, 3, 9).map { ReadingDay(LocalDate.of(1999, 3, it).toEpochDay(), 10, 450) }
         val r = Reading.of(c.db, days + ReadingDay(LocalDate.of(2000, 1, 1).toEpochDay(), 99, 99), LocalDate.of(1999, 1, 1), LocalDate.of(1999, 12, 31))
         assertEquals(40, r.pages)

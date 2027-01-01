@@ -54,7 +54,10 @@ class MainActivity : ComponentActivity() {
                 withContext(Dispatchers.Main) { Toast.makeText(this@MainActivity, text, Toast.LENGTH_LONG).show() }
             }
             uri?.host == "add-repo" || uri?.host == "extension-store" -> uri.getQueryParameter("url")?.takeIf { it.startsWith("https://") }?.let { link.value = Link.AddStore(it) }
-            intent.type == "text/plain" -> intent.getStringExtra(Intent.EXTRA_TEXT)?.let { link.value = Link.Search(it.lines().first().take(120)) }
+            uri?.scheme == "https" || uri?.scheme == "http" -> link.value = Link.Web(uri.toString())
+            intent.type == "text/plain" && intent.hasExtra(Intent.EXTRA_TEXT) -> intent.getStringExtra(Intent.EXTRA_TEXT)?.let { text ->
+                link.value = Regex("""https?://\S+""").find(text)?.let { Link.Web(it.value) } ?: Link.Search(text.lines().first().take(120))
+            }
             intent.action in setOf(Intent.ACTION_VIEW, Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE) -> {
                 val files = listOfNotNull(uri) + listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)) +
                     if (intent.action == Intent.ACTION_SEND_MULTIPLE) IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty() else emptyList()

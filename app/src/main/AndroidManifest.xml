@@ -14,6 +14,7 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
 
     <queries>
+        <package android:name="com.discord" />
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
     </queries>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -48,6 +49,28 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="komanoki" android:host="track" />
+            </intent-filter>
+            <!-- Titles on the websites of well-known sources. Android asks the user before links open here. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="mangadex.org" />
+                <data android:host="weebcentral.com" />
+                <data android:host="www.webtoons.com" />
+                <data android:host="comick.dev" />
+                <data android:host="www.mangakakalot.gg" />
+                <data android:host="atsu.moe" />
+                <data android:host="asurascans.com" />
+                <data android:host="www.royalroad.com" />
+                <data android:pathPrefix="/title/" />
+                <data android:pathPrefix="/series/" />
+                <data android:pathPrefix="/comic/" />
+                <data android:pathPrefix="/comics/" />
+                <data android:pathPrefix="/manga/" />
+                <data android:pathPrefix="/fiction/" />
+                <data android:pathPrefix="/en/" />
             </intent-filter>
             <!-- "Add to app" links of extension stores. The user confirms before anything is added. -->
             <intent-filter>

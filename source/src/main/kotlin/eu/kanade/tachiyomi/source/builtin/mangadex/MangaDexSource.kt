@@ -137,6 +137,11 @@ class MangaDexSource(
 
     // =========================== Details ===========================
 
+    /** Pages for people; the requests below go to the site's data address. */
+    override fun getMangaUrl(manga: SManga): String = "$baseUrl/title/${manga.url.removePrefix("/manga/").substringBefore("/")}"
+
+    override fun getChapterUrl(chapter: SChapter): String = "$baseUrl/chapter/${chapter.url.removePrefix("/chapter/").substringBefore("/")}"
+
     override fun mangaDetailsRequest(manga: SManga): Request {
         val mangaId = manga.url.removePrefix("/manga/").substringBefore("/")
         val url = "$apiBase/manga/$mangaId?includes[]=cover_art&includes[]=author&includes[]=artist"

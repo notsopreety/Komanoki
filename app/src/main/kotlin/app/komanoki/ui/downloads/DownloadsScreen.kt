@@ -1,5 +1,7 @@
 package app.komanoki.ui.downloads
 
+import app.komanoki.ui.components.Tool
+import app.komanoki.ui.components.Confirm
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -75,7 +77,10 @@ fun DownloadsScreen(go: Go) {
     val paused = settings.downloadsPaused
     var delete by remember { mutableStateOf<SavedTitle?>(null) }
     val context = LocalContext.current
-    val size by produceState(-1L, saved) { value = withContext(Dispatchers.IO) { c.files.size() } }
+    val sizes by produceState(emptyMap<Long, Long>(), saved) { value = withContext(Dispatchers.IO) { saved.orEmpty().associate { it.manga.id to c.files.size(it.manga.id) } } }
+    val size = sizes.values.sum()
+    val trouble by c.downloads.copyTrouble.collectAsStateWithLifecycle()
+    var sweep by remember { mutableStateOf(false) }
 
     Page(
         topBar = {
@@ -85,6 +90,7 @@ fun DownloadsScreen(go: Go) {
                     IconButton(onClick = back, shapes = IconButtonDefaults.shapes()) { Symbol(R.drawable.ic_arrow_back, "Back") }
                 },
                 actions = {
+                    if (!saved.isNullOrEmpty()) Tool(R.drawable.ic_delete_sweep, "Delete chapters you have read") { sweep = true }
                     if (!queue.isNullOrEmpty()) {
                         val stopped = paused || queue!!.all { it.download.state == DownloadState.Failed }
                         IconButton(
@@ -114,6 +120,7 @@ fun DownloadsScreen(go: Go) {
                 contentPadding = PaddingValues(16.dp, padding.calculateTopPadding(), 16.dp, padding.calculateBottomPadding() + 32.dp),
                 verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
             ) {
+                trouble?.let { item(key = "trouble") { Text("The last copy to your folder failed: $it", Modifier.padding(8.dp), color = MaterialTheme.colorScheme.error) } }
                 if (waiting.isNotEmpty()) {
                     item(key = "queue") {
                         SectionTitle(
@@ -160,13 +167,16 @@ fun DownloadsScreen(go: Go) {
                     item(key = "saved") {
                         SectionTitle("On this device" + if (size > 0) " · ${Formatter.formatShortFileSize(context, size)}" else "")
                     }
-                    itemsIndexed(titles, key = { _, t -> "s${t.manga.id}" }) { i, title ->
+                    // The biggest first: that is where space can be won.
+                    itemsIndexed(titles.sortedByDescending { sizes[it.manga.id] ?: 0 }, key = { _, t -> "s${t.manga.id}" }) { i, title ->
                         SegmentedListItem(
                             onClick = { open(title.manga, "downloads") },
                             shapes = ListItemDefaults.segmentedShapes(i, titles.size),
                             colors = rowColors(),
                             leadingContent = { CoverImage(title.manga, Modifier.width(44.dp).aspectRatio(0.7f).clip(MaterialTheme.shapes.medium)) },
-                            supportingContent = { Text(if (title.chapters == 1) "1 chapter" else "${title.chapters} chapters") },
+                            supportingContent = {
+                                Text((if (title.chapters == 1) "1 chapter" else "${title.chapters} chapters") + sizes[title.manga.id]?.let { " · ${Formatter.formatShortFileSize(context, it)}" }.orEmpty())
+                            },
                             trailingContent = {
                                 IconButton(onClick = { delete = title }, shapes = IconButtonDefaults.shapes()) { Symbol(R.drawable.ic_delete, "Delete") }
                             },
@@ -176,6 +186,7 @@ fun DownloadsScreen(go: Go) {
             }
         }
     }
+    if (sweep) Confirm("Delete chapters you have read?", "Saved chapters you finished leave this device. Bookmarked ones stay, and you can download them again.", "Delete", R.drawable.ic_delete_sweep, { sweep = false }) { scope.launch { c.downloads.deleteFinished() } }
     delete?.let { title ->
         AlertDialog(
             onDismissRequest = { delete = null },

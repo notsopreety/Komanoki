@@ -1,5 +1,6 @@
 package app.komanoki.source
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
 import androidx.core.text.HtmlCompat
@@ -100,6 +101,8 @@ class SourceCatalog(override val info: SourceInfo, val source: Source) : Catalog
     }
 
     override suspend fun related(row: Manga): List<Manga> = emptyList()
+
+    val host: String? get() = http?.baseUrl?.toHttpUrlOrNull()?.host
 
     override suspend fun webUrl(row: Manga): String? = runCatching { http?.getMangaUrl(row.toModel()) }.getOrNull() ?: row.url.takeIf { it.startsWith("http") }
 

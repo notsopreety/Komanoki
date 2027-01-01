@@ -203,7 +203,7 @@ private fun slides(r: Reading): List<Slide> {
                 }
             }
             if (r.genres.isNotEmpty()) add { Small("Your taste"); Big(r.genres[0].first); if (r.genres.size > 1) Small("then ${r.genres.drop(1).take(3).joinToString { it.first }}") }
-            r.habit?.let { (name, line) -> add { Small("You are"); Big(name); Small(line) } }
+            r.habit?.let { (name, line) -> add { Small("Your kind of reader"); Big(name); Small(line) } }
             add {
                 val months = Month.entries.map { m -> r.days.filterKeys { it.month == m }.values.sumOf { it.seconds } }
                 val best = months.indices.maxBy { months[it] }
@@ -223,7 +223,7 @@ private fun slides(r: Reading): List<Slide> {
                 if (r.titles.isNotEmpty()) fact("Titles", "${r.titles.size}")
                 r.genres.firstOrNull()?.let { fact("Genre", it.first) }
                 fact("Longest run", if (r.streak == 1) "1 day" else "${r.streak} days")
-                r.habit?.let { fact("You are", it.first) }
+                r.habit?.let { fact("Kind of reader", it.first) }
             }
         }
         bodies.mapIndexed { i, b -> looks[i % looks.size].let { Slide(it.back, it.ink, b) } }

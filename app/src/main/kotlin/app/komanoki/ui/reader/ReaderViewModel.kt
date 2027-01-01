@@ -276,8 +276,9 @@ class ReaderViewModel(
 
     /** A slow line gets a deeper buffer and fewer parallel transfers, so whole pages finish sooner. */
     private fun ahead() = when {
+        c.net.metered && c.settings.state.value.lightAhead -> 3
         c.net.slow -> 12
-        c.net.metered -> 6
+        c.net.metered -> if (c.settings.state.value.lightAhead) 3 else 6
         else -> 10
     }
 
@@ -389,6 +390,7 @@ class ReaderViewModel(
 
     private fun store(part: Part, index: Int, finished: Boolean) {
         saveJob?.cancel()
+        ui.value.manga?.let { c.discord.reading(it, part.chapter) }
         if (ui.value.manga?.let { c.settings.state.value.secret(it) } != false) return
         val pages = newPages.also { newPages = 0 }
         val time = seconds.also { seconds = 0 }
@@ -402,7 +404,7 @@ class ReaderViewModel(
         }
     }
 
-    override fun onCleared() { save(); sat(); c.scope.launch { ReadingWidget.refresh(c.app) } }
+    override fun onCleared() { save(); sat(); c.discord.stop(); c.scope.launch { ReadingWidget.refresh(c.app) } }
 
     private class Unwanted : Exception()
 

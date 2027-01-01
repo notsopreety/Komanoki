@@ -1,5 +1,7 @@
 package app.komanoki.ui.browse
 
+import app.komanoki.data.SourceSort
+import app.komanoki.ui.ServersKey
 import app.komanoki.ui.components.BroughtIcon
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -148,10 +150,16 @@ private fun SourceList(go: Go, say: suspend (String) -> Unit) {
     val enabled by produceState<List<SourceInfo>?>(null) { withContext(Dispatchers.Default) { c.catalogs.enabled }.collect { value = it } }
     val list = enabled ?: return Box(Modifier.fillMaxWidth().height(200.dp), Alignment.Center) { LoadingIndicator(Modifier.size(56.dp)) }
     val last = LocalSettings.current.sourceId
+    val order = LocalSettings.current.sourceSort
+    val health by remember { c.db.health().all() }.collectAsStateWithLifecycle(emptyList())
+    val known = remember(health) { health.associateBy { it.source } }
+    var arranging by remember { mutableStateOf(false) }
+    if (arranging) SourceOrder { arranging = false }
     Lines {
-        Line("Browse by genre", 0, 1, R.drawable.ic_label, "Action, romance, isekai and more, from all your sources") { go.to(GenresKey) }
+        Line("Browse by genre", 0, 2, R.drawable.ic_label, "Action, romance, isekai and more, from all your sources") { go.to(GenresKey) }
+        Line("Order and source sets", 1, 2, R.drawable.ic_swap_vert, order.label) { arranging = true }
         listOf(false to "Manga", true to "Novels").forEach { (novel, title) ->
-            val part = list.filter { it.novel == novel }.sortedBy { it.id != last }
+            val part = list.filter { it.novel == novel }.ordered(order, last, known)
             if (part.isEmpty()) return@forEach
             SectionTitle(title)
             part.forEachIndexed { i, s ->
@@ -160,7 +168,7 @@ private fun SourceList(go: Go, say: suspend (String) -> Unit) {
                     lead = { SourceIcon(s, Modifier.size(40.dp)) },
                     trail = {
                         Row {
-                            Tool(R.drawable.ic_push_pin, "Move ${s.name} to the top") { c.catalogs.moveToFront(s.id) }
+                            if (order == SourceSort.Mine) Tool(R.drawable.ic_push_pin, "Move ${s.name} to the top") { c.catalogs.moveToFront(s.id) }
                             if (s.origin == Origin.Extension || s.origin == Origin.Plugin || s.origin == Origin.Library) Tool(R.drawable.ic_tune, "Settings of ${s.name}") { go.to(SourceSettingsKey(s.id)) }
                         }
                     },
@@ -169,10 +177,11 @@ private fun SourceList(go: Go, say: suspend (String) -> Unit) {
         }
         SectionTitle("Yours")
         val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty()) c.scope.launch { say(try { c.addBooks(uris) } catch (e: Exception) { e.friendly() }) } }
-        Line("Comics on this device", 0, 4, R.drawable.ic_folder, "What you added yourself") { go.to(SourceKey(LocalCatalog.COMICS)) }
-        Line("Novels on this device", 1, 4, R.drawable.ic_text_fields) { go.to(SourceKey(LocalCatalog.NOVELS)) }
-        Line("Add files", 2, 4, R.drawable.ic_upload_file, "EPUB, CBZ or ZIP") { pick.launch(arrayOf("application/epub+zip", "application/zip", "application/vnd.comicbook+zip", "application/x-cbz", "application/octet-stream")) }
-        Line("All sources", 3, 4, R.drawable.ic_add, "Hundreds more, in many languages") { go.to(SourcesKey) }
+        Line("Comics on this device", 0, 5, R.drawable.ic_folder, "What you added yourself") { go.to(SourceKey(LocalCatalog.COMICS)) }
+        Line("Novels on this device", 1, 5, R.drawable.ic_text_fields) { go.to(SourceKey(LocalCatalog.NOVELS)) }
+        Line("Add files", 2, 5, R.drawable.ic_upload_file, "EPUB, CBZ, ZIP, PDF or plain text") { pick.launch(arrayOf("application/pdf", "text/plain", "application/epub+zip", "application/zip", "application/vnd.comicbook+zip", "application/x-cbz", "application/octet-stream")) }
+        Line("Book catalogues", 3, 5, R.drawable.ic_local_library, "Calibre, Kavita, Komga and free libraries") { go.to(ServersKey) }
+        Line("All sources", 4, 5, R.drawable.ic_add, "Hundreds more, in many languages") { go.to(SourcesKey) }
     }
 }
 

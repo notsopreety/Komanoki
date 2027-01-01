@@ -1,5 +1,6 @@
 package app.komanoki.data
 
+import app.komanoki.net.ProxyKind
 import kotlinx.serialization.json.JsonArray
 import android.content.SharedPreferences
 import android.net.Network
@@ -28,9 +29,18 @@ enum class ReaderMode(val label: String) {
 }
 
 /** The smaller copies come from the wsrv.nl image service, so anything but [Original] is opt-in. */
+enum class SourceSort(val label: String) { Mine("My order"), Name("Name"), Language("Language"), Reliable("Most reliable"), Fast("Fastest") }
+
+enum class SaveAs(val label: String) { Cbz("One CBZ file per chapter"), Folder("A folder of pictures per chapter") }
+
+enum class ImageService(val label: String, val hint: String) {
+    Wsrv("wsrv.nl", "Free and fast"), ZeroMs("v.recipes", "Another route when wsrv.nl is blocked; keeps the full size"), Own("My own server", "An address running the same software as wsrv.nl"),
+}
+
 enum class Quality(val label: String, val hint: String) {
     Original("Original", "Straight from the source"),
     Adaptive("Adaptive", "Smaller images while the connection is slow"),
+    Metered("On mobile data", "Smaller images unless you are on Wi-Fi"),
     Saver("Data saver", "Always smaller images"),
 }
 
@@ -236,6 +246,31 @@ data class AppSettings(
     /** The folder devices meet in to sync, as a content address. */
     val syncFolder: String = "",
     val syncedAt: Long = 0,
+    val sourceSort: SourceSort = SourceSort.Mine,
+    // Backups by themselves
+    val backupFolder: String = "",
+    /** Days between backups; 0 makes none. */
+    val backupEvery: Int = 0,
+    val backupKeep: Int = 5,
+    val backupAt: Long = 0,
+    // Folders
+    /** Gets a copy of every saved chapter. */
+    val copyFolder: String = "",
+    val copyAs: SaveAs = SaveAs.Cbz,
+    /** Searched for new books and comics at every start. */
+    val watched: List<String> = emptyList(),
+    // Connection
+    val proxyKind: ProxyKind = ProxyKind.None,
+    val proxyHost: String = "",
+    val proxyPort: Int = 8080,
+    val proxyUser: String = "",
+    val imageService: ImageService = ImageService.Wsrv,
+    val imageServer: String = "",
+    /** Loads only the next few pages ahead on mobile data. */
+    val lightAhead: Boolean = true,
+    /** Shows what is being read through the Discord app. */
+    val discord: Boolean = false,
+    val discordPrivate: Boolean = false,
     // You
     val name: String = "",
     val picture: String = "",
@@ -260,7 +295,12 @@ class Settings(private val prefs: SharedPreferences) {
     /** Takes settings from a backup; what belongs to this device stays. */
     fun import(text: String) {
         val s = Format.decodeFromString(AppSettings.serializer(), text)
-        update { s.copy(appLock = appLock, updateCheckedAt = updateCheckedAt, welcomed = true, picture = picture) }
+        update {
+            s.copy(
+                appLock = appLock, updateCheckedAt = updateCheckedAt, welcomed = true, picture = picture, syncFolder = syncFolder, syncedAt = syncedAt, backupFolder = backupFolder, backupAt = backupAt,
+                copyFolder = copyFolder, watched = watched, proxyKind = proxyKind, proxyHost = proxyHost, proxyPort = proxyPort, proxyUser = proxyUser,
+            )
+        }
     }
 
     private fun load(): AppSettings {

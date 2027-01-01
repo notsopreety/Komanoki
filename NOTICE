@@ -6,6 +6,11 @@ It includes and builds on work by others:
 
 - kotatsu-parsers-redo, GPL-3.0. Most sources come from this library.
   https://github.com/Kotatsu-Redo/kotatsu-parsers-redo
+
+Parts of Komanoki are adapted from Kotatsu-Redo (GPL-3.0): live source updates,
+mirror switching, the sync server protocol, the Discord connection, book
+catalogues, and the MangaBaka, Hardcover and ComicK trackers.
+  https://github.com/Kotatsu-Redo/Kotatsu-Redo
 - The :source module contains third-party code under the Apache License 2.0, including the
   source API from the Mihon and Tachiyomi projects and a runtime for LNReader plugins. It has been
   modified for Komanoki. See licenses/Apache-2.0.txt.

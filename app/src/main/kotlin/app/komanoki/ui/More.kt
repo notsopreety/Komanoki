@@ -1,5 +1,7 @@
 package app.komanoki.ui
 
+import app.komanoki.opds.ServerScreen
+import app.komanoki.opds.ServersScreen
 import androidx.compose.runtime.key
 import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavKey
@@ -21,6 +23,8 @@ fun EntryProviderScope<NavKey>.more(go: Go) {
     entry<NovelKey> { key -> NovelScreen(key.chapterId, key.seed, go.back) }
     entry<MigrateKey> { key -> MigrateScreen(key.ids, go) }
     entry<DiscoverKey> { DiscoverScreen(go) }
+    entry<ServersKey> { ServersScreen(go) }
+    entry<ServerKey> { ServerScreen(it.id, go) }
     entry<WrapKey> { WrapScreen(go) }
     entry<MarksKey> { MarksScreen(go) }
     entry<DuplicatesKey> { DuplicatesScreen(go) }

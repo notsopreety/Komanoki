@@ -108,6 +108,24 @@ class DemoTest {
             similar = similar,
         )
         c.db.manga().putInsight(InsightRow(stored[0].id, Json.encodeToString(Insight.serializer(), insight), now))
+        // Sittings over the year, scores, page bookmarks and a quote, so statistics and the yearly story have something to tell.
+        if (c.db.taste().of(stored[0].id).isEmpty()) {
+            val random = Random(7)
+            val start = java.time.LocalDate.now().withDayOfYear(1).let { if (java.time.LocalDate.now().dayOfYear < 40) it.minusYears(1) else it }
+            val span = (java.time.LocalDate.now().toEpochDay() - start.toEpochDay()).toInt().coerceAtMost(364)
+            for (d in 0..span) if (random.nextInt(10) < 6) {
+                val m = stored[random.nextInt(random.nextInt(stored.size) + 1)]
+                val at = start.plusDays(d.toLong()).atTime(listOf(7, 12, 18, 20, 21, 21, 22, 23)[random.nextInt(8)], random.nextInt(60)).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+                val pages = 12 + random.nextInt(60)
+                c.db.taste().add(app.komanoki.data.Session(mangaId = m.id, startedAt = at, seconds = pages * 21, pages = pages, strip = random.nextBoolean()))
+                if (start.plusDays(d.toLong()).toEpochDay() < java.time.LocalDate.now().toEpochDay() - 14) c.db.stats().add(start.plusDays(d.toLong()).toEpochDay(), pages, pages * 21)
+            }
+            listOf(9, 8, 10, 7).forEachIndexed { i, n -> c.db.taste().score(stored[i].id, n) }
+            val kept = c.db.chapters().list(stored[0].id).takeLast(3)
+            kept.forEachIndexed { i, ch -> listOf(1, 4, 7).forEach { p -> c.db.marks().add(app.komanoki.data.PageMark(mangaId = stored[0].id, chapterId = ch.id, page = p + i, at = now - p * 1000L)) } }
+            val first = c.db.chapters().list(novel.id).last()
+            c.db.quotes().add(app.komanoki.data.Quote(mangaId = novel.id, chapterId = first.id, chapterName = first.name, text = "\u201cYou are early,\u201d said the walnut.", at = now))
+        }
         val today = java.time.LocalDate.now().toEpochDay()
         listOf(38, 12, 0, 44, 25, 61, 19, 30, 8, 0, 17, 52, 40, 23).forEachIndexed { i, p -> if (p > 0) c.db.stats().add(today - i, p, p * 24) }
     }

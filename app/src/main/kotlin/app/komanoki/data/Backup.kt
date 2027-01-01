@@ -34,7 +34,7 @@ import org.jsoup.nodes.Document
 @Serializable
 data class BackupFile(
     val version: Int = 2, val sources: List<Long> = emptyList(), val titles: List<BackupTitle> = emptyList(), val shelves: List<Category> = emptyList(),
-    val settings: String? = null, val stores: List<String> = emptyList(), val pluginLists: List<String> = emptyList(), val days: List<ReadingDay> = emptyList(), val at: Long = 0,
+    val settings: String? = null, val stores: List<String> = emptyList(), val pluginLists: List<String> = emptyList(), val days: List<ReadingDay> = emptyList(), val at: Long = 0, val dismissed: List<Dismissed> = emptyList(),
 )
 
 @Serializable
@@ -45,7 +45,17 @@ data class BackupTitle(
     val chapters: List<BackupChapter> = emptyList(), val novel: Boolean = false, val notes: String? = null, val locked: String? = null,
     val description: String? = null, val genre: String? = null, val status: Int = 0, val favourite: Int = 0, val hiddenGroups: String? = null,
     val shelves: List<Long> = emptyList(), val tracks: List<BackupTrack> = emptyList(),
+    val score: Int = 0, val marks: List<BackupMark> = emptyList(), val quotes: List<BackupQuote> = emptyList(), val sittings: List<BackupSitting> = emptyList(),
 )
+
+@Serializable
+data class BackupMark(val chapter: String, val page: Int, val at: Long = 0)
+
+@Serializable
+data class BackupQuote(val chapter: String, val name: String, val text: String, val at: Long = 0)
+
+@Serializable
+data class BackupSitting(val at: Long, val seconds: Int, val pages: Int, val strip: Boolean = false)
 
 @Serializable
 data class BackupChapter(
@@ -57,21 +67,27 @@ data class BackupChapter(
 data class BackupTrack(val service: Int, val remoteId: Long, val title: String, val url: String, val status: Int = 0, val score: Int = 0, val progress: Float = 0f, val total: Int = 0, val startedAt: Long = 0, val finishedAt: Long = 0)
 
 /** Everything but images in one JSON file. Also reads backups of the Tachiyomi family. */
-class Backup(private val db: Db, private val catalogs: Catalogs, private val settings: Settings, private val stores: Stores, private val plugins: Plugins) {
+class Backup(private val db: Db, private val catalogs: Catalogs, private val settings: Settings, private val stores: Stores, private val plugins: Plugins, private val kotatsu: () -> Kotatsu) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
 
     suspend fun collect(): BackupFile = withContext(Dispatchers.IO) {
         val titles = db.manga().worthKeeping().map { m ->
+            val marks = db.marks().list(m.id)
+            val quotes = db.quotes().list(m.id)
+            val urls = if (marks.isEmpty() && quotes.isEmpty()) emptyMap() else db.chapters().list(m.id).associate { it.id to it.url }
+            val noted = (marks.map { it.chapterId } + quotes.map { it.chapterId }).toHashSet()
             BackupTitle(
                 m.source, m.url, m.title, m.cover?.takeUnless { it.startsWith("file:") }, m.author, m.publicUrl, m.remoteId, m.inLibrary, m.addedAt, m.lastReadAt, m.readerMode, m.branch, m.adult,
-                db.chapters().list(m.id).filter { it.read || it.lastReadAt > 0 || it.bookmarked }.map { BackupChapter(it.url, it.name, it.position, it.number, it.branch, it.read, it.lastPage, it.pageCount, it.lastReadAt, it.bookmarked) },
+                db.chapters().list(m.id).filter { it.read || it.lastReadAt > 0 || it.bookmarked || it.id in noted }.map { BackupChapter(it.url, it.name, it.position, it.number, it.branch, it.read, it.lastPage, it.pageCount, it.lastReadAt, it.bookmarked) },
                 m.novel, m.notes, m.locked, if (m.locked.isNullOrEmpty()) null else m.description, if (m.locked.isNullOrEmpty()) null else m.genre, m.status, m.favourite, m.hiddenGroups,
                 db.categories().of(m.id), db.tracks().of(m.id).map { BackupTrack(it.service, it.remoteId, it.title, it.url, it.status.ordinal, it.score, it.progress, it.total, it.startedAt, it.finishedAt) },
+                m.myScore, marks.mapNotNull { k -> urls[k.chapterId]?.let { BackupMark(it, k.page, k.at) } }, quotes.map { BackupQuote(urls[it.chapterId].orEmpty(), it.chapterName, it.text, it.at) },
+                db.taste().of(m.id).map { BackupSitting(it.startedAt, it.seconds, it.pages, it.strip) },
             )
         }
         BackupFile(
             sources = catalogs.enabled.value.map { it.id }, titles = titles, shelves = db.categories().all(), settings = settings.export(),
-            stores = stores.stores.value.map { it.url }, pluginLists = plugins.lists.value, days = db.stats().days().first(), at = System.currentTimeMillis(),
+            stores = stores.stores.value.map { it.url }, pluginLists = plugins.lists.value, days = db.stats().days().first(), at = System.currentTimeMillis(), dismissed = db.taste().dismissed().first(),
         )
     }
 
@@ -83,6 +99,7 @@ class Backup(private val db: Db, private val catalogs: Catalogs, private val set
 
     suspend fun read(input: InputStream): Int = withContext(Dispatchers.IO) {
         val raw = input.use { it.readBytes() }
+        if (raw.size > 3 && raw[0] == 'P'.code.toByte() && raw[1] == 'K'.code.toByte()) return@withContext kotatsu().import(KotatsuFormat.read(raw) ?: error("That archive is not a backup Komanoki can read"))
         val zipped = raw.size > 2 && raw[0] == 0x1f.toByte() && raw[1] == 0x8b.toByte()
         val bytes = if (zipped) GZIPInputStream(raw.inputStream()).use { it.readBytes() } else raw
         val file = if (bytes.firstOrNull() == '{'.code.toByte()) json.decodeFromString(BackupFile.serializer(), bytes.decodeToString()) else OtherBackup.read(bytes)
@@ -111,6 +128,7 @@ class Backup(private val db: Db, private val catalogs: Catalogs, private val set
             val seconds = d.seconds - (m?.seconds ?: 0)
             if (pages > 0 || seconds > 0) db.stats().add(d.day, pages.coerceAtLeast(0), seconds.coerceAtLeast(0))
         }
+        file.dismissed.forEach { db.taste().dismiss(it) }
         file.titles.forEach { t -> restore(t, shelf) }
     }
 
@@ -124,7 +142,7 @@ class Backup(private val db: Db, private val catalogs: Catalogs, private val set
                 inLibrary = row.inLibrary || t.saved, addedAt = maxOf(row.addedAt, t.addedAt), lastReadAt = maxOf(row.lastReadAt, t.lastReadAt), readerMode = row.readerMode ?: t.readerMode,
                 branch = row.branch ?: t.branch, notes = row.notes ?: t.notes, hiddenGroups = row.hiddenGroups ?: t.hiddenGroups, favourite = if (row.favourite > 0) row.favourite else t.favourite,
                 locked = row.locked ?: t.locked, title = if (edited) t.title else row.title, author = if (edited) t.author else row.author, description = if (edited) t.description else row.description,
-                genre = if (edited) t.genre else row.genre, status = if (edited) t.status else row.status, novel = row.novel || t.novel,
+                genre = if (edited) t.genre else row.genre, status = if (edited) t.status else row.status, novel = row.novel || t.novel, myScore = if (row.myScore > 0) row.myScore else t.score,
             ),
         )
         val mine = db.chapters().list(row.id).associateBy { it.url }
@@ -142,6 +160,16 @@ class Backup(private val db: Db, private val catalogs: Catalogs, private val set
         }
         db.chapters().insert(merged.filter { it.id == 0L })
         db.chapters().update(merged.filter { it.id != 0L })
+        if (t.marks.isNotEmpty() || t.quotes.isNotEmpty()) {
+            val ids = db.chapters().list(row.id).associate { it.url to it.id }
+            t.marks.forEach { k -> ids[k.chapter]?.let { db.marks().add(PageMark(mangaId = row.id, chapterId = it, page = k.page, at = k.at)) } }
+            val have = db.quotes().list(row.id).mapTo(HashSet()) { it.text }
+            t.quotes.filter { it.text !in have }.forEach { q -> db.quotes().add(Quote(mangaId = row.id, chapterId = ids[q.chapter] ?: 0, chapterName = q.name, text = q.text, at = q.at)) }
+        }
+        if (t.sittings.isNotEmpty()) {
+            val have = db.taste().of(row.id).mapTo(HashSet()) { it.startedAt }
+            t.sittings.filter { it.at !in have }.forEach { db.taste().add(Session(mangaId = row.id, startedAt = it.at, seconds = it.seconds, pages = it.pages, strip = it.strip)) }
+        }
         val shelves = t.shelves.mapNotNull { shelf[it] }
         if (shelves.isNotEmpty()) db.categories().link(shelves.map { MangaCategory(row.id, it) })
         val tracked = db.tracks().of(row.id).mapTo(HashSet()) { it.service }

@@ -159,7 +159,7 @@ class ParserCatalog(override val info: SourceInfo, private val context: ParserCo
         }.getOrDefault(true)
     }
 
-    private fun toRow(m: RemoteManga) = Manga(
+    fun toRow(m: RemoteManga) = Manga(
         source = info.id, url = m.url, title = m.title.trim(), cover = m.coverUrl ?: m.largeCoverUrl,
         author = m.authors.joinToString(", ").ifEmpty { null },
         description = m.description?.let { HtmlCompat.fromHtml(it, HtmlCompat.FROM_HTML_MODE_COMPACT).toString().trim() },

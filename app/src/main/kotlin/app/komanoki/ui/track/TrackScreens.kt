@@ -1,5 +1,6 @@
 package app.komanoki.ui.track
 
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -115,7 +116,45 @@ fun TrackersScreen(go: Go) {
         item { SwitchLine("Offer tracking for new titles", s.trackOnAdd, 1, 2) { v -> c.settings.update { copy(trackOnAdd = v) } } }
     }
     open?.let { t -> ConnectDialog(t, { open = null }) { scope.launch { snackbar.showSnackbar(it) } } }
-    leave?.let { t -> Confirm("Disconnect ${t.name}?", "Your list there stays as it is.", "Disconnect", close = { leave = null }) { c.trackers.setAccount(t.id, null) } }
+    leave?.let { t -> ServiceSheet(t) { leave = null } }
+}
+
+/** What can be done with a connected service. */
+@Composable
+private fun ServiceSheet(t: Tracker, close: () -> Unit) {
+    val c = LocalContainer.current
+    val state by c.exchange.state.collectAsStateWithLifecycle()
+    val mine = state?.takeIf { it.service == t.id }
+    val busy = state?.running == true
+    var ask by remember { mutableStateOf<Int?>(null) }
+    ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp), Arrangement.spacedBy(4.dp)) {
+            Text(t.name, Modifier.padding(8.dp), style = MaterialTheme.typography.headlineSmallEmphasized)
+            if (mine != null) {
+                if (mine.running) { if (mine.total == 0) LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(8.dp)) else LinearWavyProgressIndicator({ mine.done / mine.total.toFloat() }, Modifier.fillMaxWidth().padding(8.dp)) }
+                Text(
+                    mine.error ?: if (mine.total == 0) (if (mine.running) "Reading the list" else "Everything is connected already") else "${mine.done} of ${mine.total} looked at, ${mine.hits} matched",
+                    Modifier.padding(8.dp), color = if (mine.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (mine?.running == true) Line("Stop", icon = R.drawable.ic_stop) { c.exchange.stop() }
+            else {
+                val n = if (t.lists) 3 else 2
+                if (t.lists) Line("Bring my list here", 0, n, R.drawable.ic_download, "Finds your titles in your sources and saves them, with your progress", enabled = !busy) { ask = 0 }
+                Line("Put my library there", n - 2, n, R.drawable.ic_upload_file, "Adds your saved titles to your list on ${t.name}", enabled = !busy) { ask = 1 }
+                Line("Disconnect", n - 1, n, R.drawable.ic_close, "Your list there stays as it is") { ask = 2 }
+            }
+            if (mine != null && mine.missed.isNotEmpty()) {
+                Text("No sure match. Add these by hand from their pages:", Modifier.padding(8.dp, 12.dp, 8.dp, 4.dp), style = MaterialTheme.typography.titleSmall)
+                Text(mine.missed.take(60).joinToString("\n") + if (mine.missed.size > 60) "\nand ${mine.missed.size - 60} more" else "", Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+    when (ask) {
+        0 -> Confirm("Bring your list here?", "Every title on your ${t.name} list is searched in your sources. A long list takes a while; you can leave this page.", "Bring it", close = { ask = null }) { c.exchange.bring(t) }
+        1 -> Confirm("Change your list on ${t.name}?", "Titles of your library that are not connected yet are added to your list there. Where both sides know a title, the further progress wins.", "Add them", close = { ask = null }) { c.exchange.send(t) }
+        2 -> Confirm("Disconnect ${t.name}?", "Your list there stays as it is.", "Disconnect", close = { ask = null }) { c.trackers.setAccount(t.id, null); close() }
+    }
 }
 
 @Composable

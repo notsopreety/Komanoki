@@ -16,6 +16,8 @@ import kotlin.time.Duration.Companion.seconds
 class NetworkHelper(
     private val context: Context,
     private val preferences: NetworkPreferences,
+    /** Last word on the connection, such as a proxy. */
+    private val setup: OkHttpClient.Builder.() -> Unit = {},
 ) {
 
     val cookieJar = AndroidCookieJar()
@@ -43,6 +45,7 @@ class NetworkHelper(
             .addInterceptor(UserAgentInterceptor(::defaultUserAgentProvider))
             .addInterceptor(rateLimitInterceptor)
 
+        builder.setup()
         val doh = preferences.dohProvider
         when (doh) {
             PREF_DOH_CLOUDFLARE -> builder.dohCloudflare()

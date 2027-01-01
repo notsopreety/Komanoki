@@ -1,5 +1,10 @@
 package app.komanoki.source
 
+import okhttp3.HttpUrl
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
 import android.content.SharedPreferences
 import androidx.compose.runtime.getValue
 import androidx.core.content.edit
@@ -124,6 +129,19 @@ class Catalogs(
         MutableStateFlow(((saved ?: find(Defaults + NovelDefaults)) + late).distinct())
     }
 
+    private val setsType = MapSerializer(String.serializer(), ListSerializer(Long.serializer()))
+    private val _sets by lazy { MutableStateFlow(prefs.getString("sets", null)?.let { runCatching { Json.decodeFromString(setsType, it) }.getOrNull() }.orEmpty()) }
+
+    /** Named groups of sources to switch between. */
+    val sets: StateFlow<Map<String, List<Long>>> get() = _sets
+    fun saveSet(name: String) = keepSets(_sets.value + (name.trim() to ids.value))
+    fun deleteSet(name: String) = keepSets(_sets.value - name)
+    fun useSet(name: String) { _sets.value[name]?.takeIf { it.isNotEmpty() }?.let(::replaceEnabled) }
+    private fun keepSets(all: Map<String, List<Long>>) {
+        _sets.value = all
+        prefs.edit { putString("sets", Json.encodeToString(setsType, all)) }
+    }
+
     /** In the order the user added them. */
     val enabled: StateFlow<List<SourceInfo>> by lazy {
         combine(all, ids, ::pick).stateIn(scope, SharingStarted.Eagerly, pick(all.value, ids.value))
@@ -159,6 +177,22 @@ class Catalogs(
         revision.value++
         setEnabled(id, false)
     }
+
+    /** Sources in use, other than those of the parser library, that live at [host]. */
+    suspend fun byHost(host: String): List<SourceCatalog> = enabled.value.filter { it.id !in parserSources }.mapNotNull { runCatching { get(it.id) }.getOrNull() as? SourceCatalog }
+        .filter { it.host?.removePrefix("www.") == host.removePrefix("www.") }
+
+    /** Asks the parser library whose address this is. */
+    suspend fun resolve(url: HttpUrl): Pair<Long, Manga>? {
+        val found = ActiveParsers.bundle.resolveLink(context, url) ?: return null
+        val id = idOf(found.source.name)
+        return (get(id) as? ParserCatalog)?.let { id to it.toRow(found) }
+    }
+
+    /** What the parser library calls a source, when it has it. Kotatsu and its relatives use the same names. */
+    fun parserName(id: Long): String? = parserSources[id]?.name
+    fun knows(parser: String): Boolean = idOf(parser) in parserSources
+    fun idOf(parser: String): Long = Companion.idOf(parser)
 
     /** Works for disabled sources too, so titles saved from them stay readable. */
     suspend fun get(id: Long): Catalog {

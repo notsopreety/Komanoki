@@ -30,6 +30,8 @@ class PageFiles(context: Context) {
         root.resolve("$mangaId").takeIf { it.list()?.isEmpty() == true }?.delete()
     }
 
+    fun size(mangaId: Long): Long = root.resolve("$mangaId").walkBottomUp().filter { it.isFile }.sumOf { it.length() }
+
     fun size(): Long = root.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
 
     /** Removes folders no chapter row points to any more. */

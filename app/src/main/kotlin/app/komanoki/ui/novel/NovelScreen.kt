@@ -1,5 +1,13 @@
 package app.komanoki.ui.novel
 
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.Flow
+import app.komanoki.ui.components.SearchField
+import app.komanoki.source.LocalCatalog
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.rememberModalBottomSheetState
 import app.komanoki.widget.ReadingWidget
 import app.komanoki.data.Session
 import app.komanoki.data.secret
@@ -75,6 +83,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Size
@@ -178,7 +188,7 @@ class NovelViewModel(private val c: Container, private val saved: SavedStateHand
 
     fun reopen() { saved.get<Long>("chapter")?.let { open(it) } }
 
-    fun open(id: Long, fromStart: Boolean = false) {
+    fun open(id: Long, fromStart: Boolean = false, block: Int? = null) {
         save()
         saved["chapter"] = id
         nextJob?.cancel()
@@ -190,7 +200,7 @@ class NovelViewModel(private val c: Container, private val saved: SavedStateHand
                 val manga = c.db.manga().get(chapter.mangaId) ?: error("This title is no longer stored")
                 ui.update { it.copy(manga = manga) }
                 val part = load(manga, chapter)
-                here = id to if (fromStart || chapter.read) 0 else chapter.lastPage.coerceIn(0, part.blocks.lastIndex)
+                here = id to if (block != null) block.coerceIn(0, part.blocks.lastIndex) else if (fromStart || chapter.read) 0 else chapter.lastPage.coerceIn(0, part.blocks.lastIndex)
                 ui.update { it.copy(parts = listOf(part), loading = false) }
                 if (!c.settings.state.value.secret(manga)) c.db.manga().touch(manga.id, System.currentTimeMillis())
                 c.db.manga().clearNew(manga.id)
@@ -250,6 +260,7 @@ class NovelViewModel(private val c: Container, private val saved: SavedStateHand
     }
 
     private fun store(part: NovelPart, block: Int, finished: Boolean) {
+        ui.value.manga?.let { c.discord.reading(it, part.chapter) }
         if (ui.value.manga?.let { c.settings.state.value.secret(it) } != false) return
         val time = seconds.also { seconds = 0 }
         c.scope.launch {
@@ -274,6 +285,26 @@ class NovelViewModel(private val c: Container, private val saved: SavedStateHand
             message.value = "Could not translate: ${e.friendly()}"
         } finally { translating = false }
     }
+
+    class Spot(val chapter: Chapter, val block: Int, val text: String)
+
+    /** Looks through the open chapters and every one that is on the device; the rest would have to be fetched first. */
+    fun find(words: String): Flow<List<Spot>> = flow {
+        val out = ArrayList<Spot>()
+        val manga = ui.value.manga ?: return@flow
+        val open = ui.value.parts.associateBy { it.chapter.id }
+        val local = manga.source == LocalCatalog.NOVELS
+        for (chapter in c.db.chapters().list(manga.id).asReversed()) {
+            val blocks = open[chapter.id]?.blocks ?: if (local || chapter.downloaded) runCatching { load(manga, chapter).blocks }.getOrNull() else null
+            blocks?.forEachIndexed { i, b ->
+                val text = (b as? Block.Words)?.text?.text ?: return@forEachIndexed
+                val at = text.indexOf(words, ignoreCase = true)
+                if (at >= 0) out += Spot(chapter, i, (if (at > 50) "…" else "") + text.substring((at - 50).coerceAtLeast(0), (at + 110).coerceAtMost(text.length)))
+            }
+            emit(out.toList())
+            if (out.size >= 300) break
+        }
+    }.flowOn(Dispatchers.Default)
 
     fun narrate() {
         val now = ui.value
@@ -302,6 +333,7 @@ class NovelViewModel(private val c: Container, private val saved: SavedStateHand
 
     override fun onCleared() {
         save()
+        c.discord.stop()
         val manga = ui.value.manga ?: return
         val secret = c.settings.state.value.secret(manga)
         c.scope.launch {
@@ -324,6 +356,9 @@ fun NovelScreen(chapterId: Long, seed: Int?, back: () -> Unit) {
     var chrome by rememberSaveable { mutableStateOf(true) }
     var sheet by remember { mutableStateOf(false) }
     var picked by remember { mutableStateOf<String?>(null) }
+    var finding by remember { mutableStateOf(false) }
+    val kept by remember(ui.manga?.id) { c.db.quotes().of(ui.manga?.id ?: 0) }.collectAsStateWithLifecycle(emptyList())
+    val marked = remember(kept) { kept.mapTo(HashSet()) { it.text } }
     val snackbar = remember { SnackbarHostState() }
     val ask = rememberNotifyRequest()
     val scope = rememberCoroutineScope()
@@ -368,7 +403,7 @@ fun NovelScreen(chapterId: Long, seed: Int?, back: () -> Unit) {
                                         block is Block.Words -> {
                                             val spoken = voice.chapterId == r.part.chapter.id && voice.at == r.index
                                             val other = r.part.other?.getOrNull(r.index)?.takeIf { vm.translated }
-                                            val shade by animateColorAsState(if (spoken) scheme.tertiaryContainer else Color.Transparent, label = "voice")
+                                            val shade by animateColorAsState(if (spoken) scheme.tertiaryContainer else if (block.text.text in marked || other != null && other in marked) scheme.tertiary.copy(alpha = 0.22f) else Color.Transparent, label = "voice")
                                             Text(
                                                 if (other != null) AnnotatedString(other) else block.text,
                                                 Modifier.fillMaxWidth().background(shade, MaterialTheme.shapes.medium).padding(vertical = (s.novelSize * 0.35f).dp).combinedClickable(
@@ -383,12 +418,13 @@ fun NovelScreen(chapterId: Long, seed: Int?, back: () -> Unit) {
                         }
                         val part = ui.parts.firstOrNull { it.chapter.id == vm.here?.first }
                         if (!chrome && s.pageNumber && part != null) Text("${((vm.here?.second ?: 0) + 1) * 100 / part.blocks.size} %", Modifier.align(Alignment.BottomEnd).padding(12.dp, 6.dp), style = MaterialTheme.typography.labelSmall, color = ink.copy(alpha = 0.6f))
-                        NovelChrome(chrome, ui, vm, part, voice, back, { sheet = true }, { ask(); vm.narrate() }) { index -> scope.launch { list.scrollToItem(latest.indexOfFirst { it.part === part && it.index == index }.coerceAtLeast(0)) } }
+                        NovelChrome(chrome, ui, vm, part, voice, back, { sheet = true }, { ask(); vm.narrate() }, { finding = true }) { index -> scope.launch { list.scrollToItem(latest.indexOfFirst { it.part === part && it.index == index }.coerceAtLeast(0)) } }
                     }
                 }
                 SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 88.dp))
             }
         }
+        if (finding) FindSheet(vm, { finding = false }) { vm.open(it.chapter.id, block = it.block); finding = false }
         if (sheet) NovelSheet(ui.manga?.id) { sheet = false }
         picked?.let { text -> ParagraphSheet(text, { picked = null }) { vm.quote(text) } }
     }
@@ -418,7 +454,7 @@ private fun NovelEnd(part: NovelPart, attached: Boolean, error: String?, retry: 
 }
 
 @Composable
-private fun BoxScope.NovelChrome(visible: Boolean, ui: NovelUi, vm: NovelViewModel, part: NovelPart?, voice: Narration, back: () -> Unit, options: () -> Unit, speak: () -> Unit, jump: (Int) -> Unit) {
+private fun BoxScope.NovelChrome(visible: Boolean, ui: NovelUi, vm: NovelViewModel, part: NovelPart?, voice: Narration, back: () -> Unit, options: () -> Unit, speak: () -> Unit, find: () -> Unit, jump: (Int) -> Unit) {
     val c = LocalContainer.current
     val motion = MaterialTheme.motionScheme
     AnimatedVisibility(visible, Modifier.align(Alignment.TopCenter), slideInVertically(motion.defaultSpatialSpec()) { -it } + fadeIn(), slideOutVertically(motion.defaultSpatialSpec()) { -it } + fadeOut()) {
@@ -429,6 +465,7 @@ private fun BoxScope.NovelChrome(visible: Boolean, ui: NovelUi, vm: NovelViewMod
                     Text(part?.chapter?.name.orEmpty(), style = MaterialTheme.typography.titleSmallEmphasized, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(ui.manga?.title.orEmpty(), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                Tool(R.drawable.ic_search, "Search in this book", onClick = find)
                 if (vm.translating) LoadingIndicator(Modifier.size(40.dp)) else IconToggleButton(vm.translated, { vm.toggleTranslation() }, shapes = IconButtonDefaults.toggleableShapes()) { Symbol(R.drawable.ic_translate, "Translate") }
                 Tool(R.drawable.ic_tune, "Text and paper", onClick = options)
             }
@@ -450,6 +487,34 @@ private fun BoxScope.NovelChrome(visible: Boolean, ui: NovelUi, vm: NovelViewMod
                 Tool(R.drawable.ic_record_voice_over, "Read aloud", onClick = speak)
                 Tool(R.drawable.ic_skip_next, "Next chapter", part?.next != null) { part?.next?.let { vm.open(it.id, true) } }
             }
+        }
+    }
+}
+
+@Composable
+private fun FindSheet(vm: NovelViewModel, close: () -> Unit, open: (NovelViewModel.Spot) -> Unit) {
+    var words by rememberSaveable { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var found by remember { mutableStateOf(emptyList<NovelViewModel.Spot>()) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(300); runCatching { focus.requestFocus() } }
+    LaunchedEffect(words) {
+        found = emptyList()
+        if (words.trim().length < 2) return@LaunchedEffect
+        delay(350)
+        busy = true
+        try { vm.find(words.trim()).collect { found = it } } finally { busy = false }
+    }
+    ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+            item { SearchField(words, { words = it }, "Search in this book", Modifier.focusRequester(focus)) }
+            item {
+                Text(
+                    if (busy) "Looking" else if (words.trim().length < 2) "Looks in the chapters that are on this device." else if (found.size == 1) "1 place" else "${found.size} places",
+                    Modifier.padding(8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            itemsIndexed(found) { i, s -> Line(s.text, i, found.size, body = s.chapter.name) { open(s) } }
         }
     }
 }

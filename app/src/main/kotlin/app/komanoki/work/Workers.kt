@@ -1,5 +1,6 @@
 package app.komanoki.work
 
+import app.komanoki.Container
 import kotlinx.coroutines.flow.first
 import androidx.core.content.edit
 import android.Manifest
@@ -207,12 +208,33 @@ class SuggestWorker(context: Context, params: WorkerParameters) : CoroutineWorke
 
 /** Meets the user's other devices in the sync folder. */
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result = if (runCatching { (applicationContext as App).container.sync.run() }.isSuccess) Result.success() else Result.retry()
+    override suspend fun doWork(): Result = if (runCatching { meet((applicationContext as App).container) }.isSuccess) Result.success() else Result.retry()
+
+    private suspend fun meet(c: Container) {
+        if (c.settings.state.value.syncFolder.isNotEmpty()) c.sync.run()
+        if (c.kotatsu.account.isNotEmpty()) c.kotatsu.sync()
+    }
 
     companion object {
-        fun schedule(context: Context, on: Boolean) {
+        /** Runs while there is a folder or a server to meet in. */
+        fun schedule(context: Context) {
             val work = WorkManager.getInstance(context)
+            val c = (context.applicationContext as App).container
+            val on = c.settings.state.value.syncFolder.isNotEmpty() || c.kotatsu.account.isNotEmpty()
             if (on) work.enqueueUniquePeriodicWork("sync", ExistingPeriodicWorkPolicy.UPDATE, PeriodicWorkRequestBuilder<SyncWorker>(6, TimeUnit.HOURS).build()) else work.cancelUniqueWork("sync")
+        }
+    }
+}
+
+/** Backs up every few days, where the user asked for it. */
+class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result = if (runCatching { (applicationContext as App).container.autoBackup.run() }.isSuccess) Result.success() else if (runAttemptCount < 5) Result.retry() else Result.failure()
+
+    companion object {
+        fun schedule(context: Context) {
+            val work = WorkManager.getInstance(context)
+            val days = (context.applicationContext as App).container.settings.state.value.backupEvery
+            if (days > 0) work.enqueueUniquePeriodicWork("backup", ExistingPeriodicWorkPolicy.UPDATE, PeriodicWorkRequestBuilder<BackupWorker>(days.toLong(), TimeUnit.DAYS).setInitialDelay(1, TimeUnit.HOURS).build()) else work.cancelUniqueWork("backup")
         }
     }
 }

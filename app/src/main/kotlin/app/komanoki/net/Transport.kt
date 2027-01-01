@@ -1,5 +1,8 @@
 package app.komanoki.net
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import app.komanoki.data.ImageService
 import android.graphics.BitmapFactory
 import app.komanoki.data.Quality
 import app.komanoki.data.Settings
@@ -64,10 +67,17 @@ class Transport(private val net: Net, private val settings: Settings, client: Ok
     private fun wantsSmaller() = when (settings.state.value.quality) {
         Quality.Original -> false
         Quality.Adaptive -> net.slow
+        Quality.Metered -> net.metered
         Quality.Saver -> true
     }
 
-    private fun smaller(url: String) = HttpUrl.Builder().scheme("https").host("wsrv.nl")
+    private fun smaller(url: String): HttpUrl {
+        val s = settings.state.value
+        val own = s.imageServer.takeIf { s.imageService == ImageService.Own }?.toHttpUrlOrNull()
+        return if (s.imageService == ImageService.ZeroMs) "https://v.recipes/i/$url".toHttpUrl() else shrunk(own ?: "https://wsrv.nl/".toHttpUrl(), url)
+    }
+
+    private fun shrunk(service: HttpUrl, url: String) = service.newBuilder()
         .addQueryParameter("url", url).addQueryParameter("w", "900").addQueryParameter("we", null)
         .addQueryParameter("q", "70").addQueryParameter("output", "jpg").addQueryParameter("il", null)
         .build()
