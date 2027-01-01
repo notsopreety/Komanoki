@@ -109,12 +109,11 @@ fun CoverImage(manga: Manga, modifier: Modifier = Modifier, contentScale: Conten
 @Composable
 fun Artwork(source: Long, url: String?, modifier: Modifier = Modifier, contentScale: ContentScale = ContentScale.Crop) {
     val model = remember(source, url) { url?.let { Cover(source, it) } }
-    AsyncImage(
-        model = model,
-        contentDescription = null,
-        contentScale = contentScale,
-        modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest),
-    )
+    var failed by remember(model) { mutableStateOf(model == null) }
+    Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest), Alignment.Center) {
+        AsyncImage(model, null, Modifier.fillMaxSize(), contentScale = contentScale, onError = { failed = true }, onSuccess = { failed = false })
+        if (failed) Symbol(R.drawable.ic_menu_book, null, Modifier.size(28.dp).alpha(0.4f))
+    }
 }
 
 /** Grid tile. The corners relax and the cover dips slightly while pressed. */

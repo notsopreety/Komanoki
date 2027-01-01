@@ -2,6 +2,7 @@ package app.komanoki.widget
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.graphics.Bitmap
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -69,7 +70,7 @@ class ShelfWidget : GlanceAppWidget() {
                     Text(shelf?.name ?: "Library", GlanceModifier.padding(4.dp, 0.dp, 4.dp, 8.dp), TextStyle(colors.onSurface, 16.sp, FontWeight.Bold))
                     if (entries.isEmpty()) Box(GlanceModifier.fillMaxSize().clickable(actionStartActivity(Intent(context, MainActivity::class.java))), Alignment.Center) {
                         Text(if (hidden) "Open Komanoki" else "Nothing on this shelf yet", style = TextStyle(colors.onSurfaceVariant, 14.sp))
-                    } else LazyVerticalGrid(GridCells.Adaptive(84.dp)) {
+                    } else LazyVerticalGrid(if (Build.VERSION.SDK_INT >= 31) GridCells.Adaptive(84.dp) else GridCells.Fixed(3)) {
                         items(entries, { it.id }) { e ->
                             Column(GlanceModifier.fillMaxWidth().padding(4.dp).clickable(actionStartActivity(context.title(e.id)))) {
                                 if (e.cover != null) Image(ImageProvider(e.cover), e.title, GlanceModifier.fillMaxWidth().height(112.dp).cornerRadius(14.dp), ContentScale.Crop)
