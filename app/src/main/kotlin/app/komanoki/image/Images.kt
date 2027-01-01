@@ -118,6 +118,8 @@ class ImageStore(
         files.find(image.mangaId, image.chapterId, image.index)?.let { Held(it.path, null) }
             ?: disk.openSnapshot(image.key)?.let { Held(it.data.toString(), it) }
 
+    suspend fun has(image: PageImage): Boolean = withContext(Dispatchers.IO) { held(image)?.use { true } ?: false }
+
     private fun part(image: PageImage) = files.partial.resolve("${image.chapterId}-${image.index}.part")
 
     suspend fun page(image: PageImage, onBytes: OnBytes = OnBytes { _, _ -> }): Held = withContext(Dispatchers.IO) {

@@ -55,6 +55,8 @@ data class Query(
     val genres: Set<Genre> = emptySet(),
     val status: Status? = null,
     val native: FilterList? = null,
+    /** Looks for people instead of titles, where the source can tell them apart. */
+    val author: String = "",
 ) {
     val filtered get() = genres.isNotEmpty() || status != null || native != null
 }

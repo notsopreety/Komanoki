@@ -1,5 +1,9 @@
 package app.komanoki.ui.components
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.SharedTransitionScope
@@ -277,9 +281,17 @@ fun <T> ChoiceStrip(
 
 /** Something to look for: known by name, not yet found in any source. */
 @Composable
-fun SuggestionTile(item: Suggestion, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Column(modifier.clip(RoundedCornerShape(20.dp)).clickable(onClickLabel = "Search for it", onClick = onClick)) {
-        Artwork(0, item.cover, Modifier.fillMaxWidth().aspectRatio(0.7f).clip(RoundedCornerShape(20.dp)))
+fun SuggestionTile(item: Suggestion, onClick: () -> Unit, modifier: Modifier = Modifier, dismiss: (() -> Unit)? = null) {
+    var menu by remember { mutableStateOf(false) }
+    Column(modifier.clip(RoundedCornerShape(20.dp)).combinedClickable(onClickLabel = "Search for it", onLongClickLabel = "More", onLongClick = dismiss?.let { { menu = true } }, onClick = onClick)) {
+        Box {
+            Artwork(0, item.cover, Modifier.fillMaxWidth().aspectRatio(0.7f).clip(RoundedCornerShape(20.dp)))
+            item.score?.let { Box(Modifier.align(Alignment.BottomStart).padding(8.dp)) { Pill("$it%", R.drawable.ic_star, MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f)) } }
+            DropdownMenu(menu, { menu = false }) {
+                DropdownMenuItem({ Text("Find it") }, { menu = false; onClick() }, leadingIcon = { Symbol(R.drawable.ic_search) })
+                DropdownMenuItem({ Text("Not interested") }, { menu = false; dismiss?.invoke() }, leadingIcon = { Symbol(R.drawable.ic_visibility_off) })
+            }
+        }
         Text(
             item.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(4.dp, 8.dp, 4.dp, 4.dp),

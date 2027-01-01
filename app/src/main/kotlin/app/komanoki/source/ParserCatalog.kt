@@ -57,11 +57,12 @@ class ParserCatalog(override val info: SourceInfo, private val context: ParserCo
         val orders = parser.availableSortOrders
         val order = query.sort.orders().firstOrNull { it in orders } ?: orders.first()
         val filter = MangaListFilter(
-            query = query.text.ifEmpty { null },
+            query = query.text.ifEmpty { query.author.takeUnless { parser.filterCapabilities.isAuthorSearchSupported }.orEmpty() }.ifEmpty { null },
+            author = query.author.takeIf { it.isNotEmpty() && parser.filterCapabilities.isAuthorSearchSupported },
             tags = query.genres.mapTo(LinkedHashSet()) { MangaTag(it.title, it.key, parser.source) },
             states = setOfNotNull(query.status?.state()),
         )
-        val items = mirrored({ it.isNotEmpty() || query.text.isNotEmpty() || seen > 0 }) { parser.getList(seen, order, filter) }
+        val items = mirrored({ it.isNotEmpty() || query.text.isNotEmpty() || query.author.isNotEmpty() || seen > 0 }) { parser.getList(seen, order, filter) }
         return Found(items.map(::toRow), items.isNotEmpty())
     }
 

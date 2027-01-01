@@ -48,56 +48,6 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 
 @Composable
-fun StatsScreen(back: () -> Unit) {
-    val c = LocalContainer.current
-    val days by c.db.stats().days().collectAsStateWithLifecycle(null)
-    val chapters by c.db.chapters().readCount().collectAsStateWithLifecycle(0)
-    val list = days ?: return
-    val today = LocalDate.now().toEpochDay()
-    val read = remember(list) { list.filter { it.pages > 0 }.associateBy { it.day } }
-    // Today not read yet does not break the streak; it is still going until midnight.
-    val streak = generateSequence(if (today in read) today else today - 1) { it - 1 }.takeWhile { it in read }.count()
-    SubPage("Reading stats", back) {
-        item {
-            Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Number("$streak", if (streak == 1) "Day in a row" else "Days in a row", Modifier.weight(1f))
-                    Number(duration(list.sumOf { it.seconds }), "Time reading", Modifier.weight(1f))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Number("${list.sumOf { it.pages }}", "Pages", Modifier.weight(1f))
-                    Number("$chapters", "Chapters finished", Modifier.weight(1f))
-                }
-            }
-        }
-        item { SectionTitle("Last two weeks") }
-        itemsIndexed(listOf(today - 13..today - 7, today - 6..today)) { _, week ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                week.forEach { day ->
-                    val pages = read[day]?.pages ?: 0
-                    val date = LocalDate.ofEpochDay(day)
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
-                            Modifier.fillMaxWidth().aspectRatio(1f)
-                                .clip((if (pages > 0) MaterialShapes.Cookie9Sided else MaterialShapes.Circle).toShape())
-                                .background(if (pages > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh)
-                                .semantics { contentDescription = "$date: $pages pages" },
-                            Alignment.Center,
-                        ) {
-                            if (pages > 0) Text("$pages", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelMediumEmphasized)
-                        }
-                        Text(date.dayOfWeek.getDisplayName(TextStyle.NARROW, LocalConfiguration.current.locales[0]), style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-            }
-        }
-        if (list.isEmpty()) item { Text("Read a few pages and they will be counted here. Nothing leaves this device.", Modifier.padding(8.dp)) }
-    }
-}
-
-private fun duration(seconds: Int) = if (seconds < 3600) "${seconds / 60} min" else "${seconds / 3600} h ${seconds % 3600 / 60} min"
-
-@Composable
 fun AboutScreen(go: Go) {
     val links = LocalUriHandler.current
     val rows = listOf(

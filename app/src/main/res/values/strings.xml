@@ -1,6 +1,7 @@
 <resources>
     <string name="app_name">Komanoki</string>
     <string name="widget_reading">Continue reading</string>
+    <string name="widget_shelf">Library shelf</string>
     <string name="shortcut_resume">Continue reading</string>
     <string name="shortcut_search">Search</string>
     <string name="shortcut_updates">New chapters</string>

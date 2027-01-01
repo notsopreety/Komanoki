@@ -1,5 +1,10 @@
 package app.komanoki.ui.settings
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.komanoki.work.SuggestWorker
+import app.komanoki.widget.ReadingWidget
+import app.komanoki.ui.DockPlaces
+import app.komanoki.data.Insights
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.text.style.TextAlign
 import app.komanoki.data.TapAction
@@ -192,7 +197,27 @@ private fun rememberPages(go: Go, say: (String) -> Unit): List<SettingsDef> {
             Group("Lists", listOf(
                 choice("View", s.libraryView, { it.label }) { v -> set { copy(libraryView = v) } },
                 Item.Amount("Tiles per row", s.columns.toFloat(), 0f..8f, 7, if (s.columns == 0) "As many as fit" else "${s.columns}") { v -> set { copy(columns = v.roundToInt()) } },
+                choice("Progress on covers", s.progress, { it.label }, R.drawable.ic_done_all) { v -> set { copy(progress = v) } },
                 Item.Toggle("Start with novels", "Home opens on novels", R.drawable.ic_text_fields, s.homeNovels) { v -> set { copy(homeNovels = v) } },
+            )),
+        )),
+        SettingsDef("places", "Dock and start", "Which places, which one first", R.drawable.ic_home, listOf(
+            Group("In the dock", listOf(Item.Custom("Places in the dock") { Places(s.tabs) { v -> set { copy(tabs = v, startTab = if (startTab in v) startTab else "Home") } } })),
+            Group("Coming and going", listOf(
+                Item.Choice("Open on", s.tabs.map { n -> DockPlaces.firstOrNull { it.first == n }?.second ?: n }, s.tabs.indexOf(s.startTab).coerceAtLeast(0), R.drawable.ic_home) { i -> set { copy(startTab = tabs[i]) } },
+                Item.Toggle("Ask before leaving", "Go back twice to close the app", R.drawable.ic_arrow_back, s.confirmExit) { v -> set { copy(confirmExit = v) } },
+            )),
+            Group("Home screen widget", listOf(Item.Custom("Shelf in the library widget") { WidgetShelf(s.widgetShelf) { v -> set { copy(widgetShelf = v) }; c.scope.launch { ReadingWidget.refresh(context) } } })),
+        )),
+        SettingsDef("suggestions", "Suggestions", "Genres to leave out, notifications", R.drawable.ic_auto_awesome, listOf(
+            Group("Suggestions", listOf(
+                Item.Toggle("Suggest a title now and then", "A notification every few days, from what you read", R.drawable.ic_notifications, s.suggestNotify) { v -> if (v) ask(); set { copy(suggestNotify = v) }; SuggestWorker.schedule(context, v) },
+                Item.Custom("Genres never suggested") {
+                    var open by remember { mutableStateOf(false) }
+                    Line("Genres never suggested", 1, 3, R.drawable.ic_visibility_off, s.excludedGenres.joinToString().ifEmpty { "None" }) { open = true }
+                    if (open) Pick("Never suggest", Insights.Genres, s.excludedGenres.map { Insights.Genres.indexOf(it) }.toSet(), true, { open = false }) { v -> set { copy(excludedGenres = v.sorted().map { Insights.Genres[it] }) } }
+                },
+                Item.Action("Forget what I was not interested in", "Dismissed titles may be suggested again", R.drawable.ic_refresh) { attempt { c.db.taste().dismissed().first().forEach { c.db.taste().forgive(it.name) }; "Done" } },
             )),
         )),
         SettingsDef("library", "Library and chapters", "Checks, badges, swipes", R.drawable.ic_collections_bookmark, listOf(
@@ -329,6 +354,8 @@ private fun rememberPages(go: Go, say: (String) -> Unit): List<SettingsDef> {
             }),
             Group("Traces", listOf(
                 Item.Toggle("Incognito", "Keep nothing about what you read from now on", R.drawable.ic_visibility_off, s.incognito) { v -> set { copy(incognito = v) } },
+                Item.Toggle("Incognito for adult titles", "They leave no history, statistics or tracker updates", R.drawable.ic_visibility_off, s.adultIncognito) { v -> set { copy(adultIncognito = v) } },
+                Item.Toggle("Keep adult titles discreet", "Out of notifications, suggestions, widgets and shortcuts", R.drawable.ic_lock, s.adultQuiet) { v -> set { copy(adultQuiet = v) } },
                 Item.Action("Clear history", "Your place in every title is forgotten", R.drawable.ic_delete_sweep) { clear = "Your place in every title is forgotten. Read marks stay." to { c.scope.launch { c.db.manga().forgetAll() } } },
                 Item.Action("Sign out of all websites", "Deletes cookies", R.drawable.ic_public) { CookieManager.getInstance().removeAllCookies(null); say("Cookies deleted") },
             )),
@@ -380,6 +407,40 @@ private fun rememberPages(go: Go, say: (String) -> Unit): List<SettingsDef> {
             )),
         )),
     )
+}
+
+/** Three places of the user's choice, in their order. */
+@Composable
+private fun Places(chosen: List<String>, set: (List<String>) -> Unit) {
+    val mine = chosen.filter { it != "Home" && it != "You" }
+    val rows = mine.mapNotNull { n -> DockPlaces.firstOrNull { it.first == n } } + DockPlaces.filter { it.first !in mine }
+    fun save(list: List<String>) = set(listOf("Home") + list + "You")
+    Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+        rows.forEachIndexed { i, (name, label, icon) ->
+            val at = mine.indexOf(name)
+            Line(
+                label, i, rows.size, icon, if (at < 0 && mine.size >= 3) "Take another one out first" else null, enabled = at >= 0 || mine.size < 3,
+                trail = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (at > 0) Tool(R.drawable.ic_keyboard_arrow_up, "Move $label up") { save(mine.toMutableList().also { it.add(at - 1, it.removeAt(at)) }) }
+                        Switch(at >= 0, null)
+                    }
+                },
+            ) { save(if (at >= 0) mine - name else mine + name) }
+        }
+        Text("Home and You always stay.", Modifier.padding(8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun WidgetShelf(now: Long, set: (Long) -> Unit) {
+    val c = LocalContainer.current
+    val shelves by remember { c.db.categories().observe() }.collectAsStateWithLifecycle(emptyList())
+    var open by remember { mutableStateOf(false) }
+    val ids = listOf(0L) + shelves.map { it.category.id }
+    val names = listOf("Whole library") + shelves.map { it.category.name }
+    Line("Shelf in the library widget", icon = R.drawable.ic_label, body = names[ids.indexOf(now).coerceAtLeast(0)]) { open = true }
+    if (open) Pick("Show in the widget", names, setOf(ids.indexOf(now).coerceAtLeast(0)), false, { open = false }) { set(ids[it.first()]) }
 }
 
 private enum class Flashing(val pages: Int, val label: String) { Never(0, "Never"), Every(1, "Every page"), Third(3, "Every 3 pages"), Fifth(5, "Every 5 pages"), Tenth(10, "Every 10 pages") }

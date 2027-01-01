@@ -1,5 +1,10 @@
 package app.komanoki.ui
 
+import kotlinx.coroutines.delay
+import app.komanoki.ui.theme.LocalSettings
+import androidx.compose.ui.platform.LocalContext
+import androidx.activity.compose.BackHandler
+import android.widget.Toast
 import androidx.compose.ui.platform.LocalConfiguration
 import app.komanoki.ui.genre.GenreScreen
 import app.komanoki.ui.genre.GenresScreen
@@ -102,7 +107,7 @@ import app.komanoki.ui.reader.ReaderScreen
 import app.komanoki.ui.settings.AboutScreen
 import app.komanoki.ui.settings.SettingsPage
 import app.komanoki.ui.settings.SettingsScreen
-import app.komanoki.ui.settings.StatsScreen
+import app.komanoki.ui.stats.StatsScreen
 import app.komanoki.ui.sources.SourcesScreen
 import app.komanoki.ui.you.UpdateScreen
 import app.komanoki.ui.you.YouScreen
@@ -136,6 +141,9 @@ import uy.kohesive.injekt.api.get
 /** [source] and [manga] say where the genre was tapped; 0 looks in every source. */
 @Serializable data class GenreKey(val name: String, val source: Long = 0, val manga: Long = 0) : NavKey
 @Serializable data object GenresKey : NavKey
+@Serializable data object DiscoverKey : NavKey
+@Serializable data object MarksKey : NavKey
+@Serializable data object WrapKey : NavKey
 @Serializable data class ArticleKey(val url: String) : NavKey
 @Serializable data class SourceSettingsKey(val id: Long) : NavKey
 @Serializable data class ExtensionKey(val pkg: String) : NavKey
@@ -163,8 +171,17 @@ private enum class Tab(val key: NavKey, val label: String, @DrawableRes val icon
     Library(LibraryKey, "Library", R.drawable.ic_collections_bookmark, R.drawable.ic_collections_bookmark_fill),
     Activity(ActivityKey, "Activity", R.drawable.ic_history, R.drawable.ic_history_fill),
     Browse(BrowseKey, "Browse", R.drawable.ic_explore, R.drawable.ic_explore_fill),
+    Discover(DiscoverKey, "Discover", R.drawable.ic_auto_awesome, R.drawable.ic_auto_awesome),
+    Marks(MarksKey, "Bookmarks", R.drawable.ic_bookmark, R.drawable.ic_bookmark_fill),
+    Downloads(DownloadsKey, "Downloads", R.drawable.ic_download, R.drawable.ic_download_done),
     You(YouKey, "You", R.drawable.ic_person, R.drawable.ic_person_fill),
 }
+
+/** What can sit in the dock besides Home and You: name, label and icon. */
+val DockPlaces: List<Triple<String, String, Int>> get() = Tab.entries.filter { it != Tab.Home && it != Tab.You }.map { Triple(it.name, it.label, it.icon) }
+
+/** Home first, You last, and at most three of the user's choice between them: more would not fit a small phone. */
+private fun places(names: List<String>): List<Tab> = listOf(Tab.Home) + names.mapNotNull { n -> Tab.entries.firstOrNull { it.name == n && it != Tab.Home && it != Tab.You } }.distinct().take(3) + Tab.You
 
 fun coverKey(origin: String, id: Long) = "cover-$origin-$id"
 
@@ -178,7 +195,11 @@ class Go(
 
 @Composable
 fun Shell(link: MutableStateFlow<Link?>) {
-    var tab by rememberSaveable { mutableStateOf(Tab.Home) }
+    val s = LocalSettings.current
+    val shown = remember(s.tabs) { places(s.tabs) }
+    var tab by rememberSaveable { mutableStateOf(shown.firstOrNull { it.name == s.startTab } ?: Tab.Home) }
+    // A place taken out of the dock while it is open would leave no way back.
+    LaunchedEffect(shown) { if (tab !in shown) tab = Tab.Home }
     val stacks = Tab.entries.associateWith { rememberNavBackStack(it.key) }
     val stack = stacks.getValue(tab)
     val activity = LocalActivity.current
@@ -192,7 +213,7 @@ fun Shell(link: MutableStateFlow<Link?>) {
     val compact = !adaptive.windowSizeClass.isWidthAtLeastBreakpoint(600)
 
     val reading = stack.lastOrNull().let { it is ReaderKey || it is NovelKey }
-    val gos = Tab.entries.associateWith { t -> remember(t) { navigator(t, stacks.getValue(t)) } }
+    val gos = Tab.entries.associateWith { t -> remember(t) { navigator(t, stacks.getValue(t)) { tab = Tab.Home } } }
     val entries = Tab.entries.associateWith { t -> tabEntries(t, stacks.getValue(t), gos.getValue(t)) }
     // Leaving any other tab goes back to Home first, then out of the app.
     val visible = if (tab == Tab.Home) entries.getValue(tab) else entries.getValue(Tab.Home).take(1) + entries.getValue(tab)
@@ -212,13 +233,13 @@ fun Shell(link: MutableStateFlow<Link?>) {
         // The last title loads a moment after a start; wait for it once.
         if (to is Link.Resume && last == null) return@LaunchedEffect
         link.value = null
-        val home = when (to) { is Link.AddStore -> Tab.Browse; Link.Updates -> Tab.Activity; else -> Tab.Library }
+        val home = when (to) { is Link.AddStore -> Tab.Browse; Link.Updates -> Tab.Activity; else -> Tab.Library }.let { if (it in shown) it else Tab.Home }
         tab = home
         val back = stacks.getValue(home)
         while (back.size > 1) back.removeAt(back.lastIndex)
         when (to) {
             Link.Downloads -> back.add(DownloadsKey)
-            Link.Updates -> {}
+            Link.Updates -> if (home != Tab.Activity) back.add(ActivityKey)
             is Link.Title -> back.add(DetailKey(to.id, home.name, "link"))
             is Link.Search -> back.add(SearchKey(to.text))
             is Link.AddStore -> { c.pendingStore.value = to.url; back.add(StoresKey) }
@@ -229,6 +250,14 @@ fun Shell(link: MutableStateFlow<Link?>) {
     fun choose(t: Tab) {
         // Tapping the current tab returns to its root.
         if (t == tab) while (stack.size > 1) stack.removeAt(stack.lastIndex) else tab = t
+    }
+
+    var leaving by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    LaunchedEffect(leaving) { if (leaving) { delay(2_500); leaving = false } }
+    BackHandler(s.confirmExit && !leaving && tab == Tab.Home && stack.size == 1) {
+        leaving = true
+        Toast.makeText(context, "Go back once more to leave", Toast.LENGTH_SHORT).show()
     }
 
     val pages: @Composable () -> Unit = {
@@ -264,7 +293,7 @@ fun Shell(link: MutableStateFlow<Link?>) {
     val motion = MaterialTheme.motionScheme
     Box(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxSize()) {
-            AnimatedVisibility(!compact && !reading) { Rail(tab, last != null, ::choose, ::resume) }
+            AnimatedVisibility(!compact && !reading) { Rail(shown, tab, last != null, ::choose, ::resume) }
             Box(Modifier.weight(1f)) {
                 CompositionLocalProvider(LocalDock provides if (dock) 80.dp else 0.dp) { pages() }
             }
@@ -273,17 +302,17 @@ fun Shell(link: MutableStateFlow<Link?>) {
             dock, Modifier.align(Alignment.BottomCenter),
             enter = slideInVertically(motion.defaultSpatialSpec()) { it } + fadeIn(motion.defaultEffectsSpec()),
             exit = slideOutVertically(motion.defaultSpatialSpec()) { it } + fadeOut(motion.fastEffectsSpec()),
-        ) { Dock(tab, last != null, ::choose, ::resume) }
+        ) { Dock(shown, tab, last != null, ::choose, ::resume) }
     }
 }
 
 @Composable
-private fun Rail(tab: Tab, canResume: Boolean, choose: (Tab) -> Unit, resume: () -> Unit) = WideNavigationRail(
+private fun Rail(shown: List<Tab>, tab: Tab, canResume: Boolean, choose: (Tab) -> Unit, resume: () -> Unit) = WideNavigationRail(
     header = {
         if (canResume) FloatingActionButton(resume, Modifier.padding(start = 20.dp)) { Symbol(R.drawable.ic_auto_stories, "Continue reading") }
     },
 ) {
-    Tab.entries.forEach { t ->
+    shown.forEach { t ->
         WideNavigationRailItem(
             t == tab, { choose(t) }, railExpanded = false, icon = { Symbol(if (t == tab) t.active else t.icon) }, label = { Text(t.label) },
         )
@@ -292,7 +321,7 @@ private fun Rail(tab: Tab, canResume: Boolean, choose: (Tab) -> Unit, resume: ()
 
 /** Five places and the way back into the story, floating over the page. */
 @Composable
-private fun Dock(tab: Tab, canResume: Boolean, choose: (Tab) -> Unit, resume: () -> Unit) {
+private fun Dock(shown: List<Tab>, tab: Tab, canResume: Boolean, choose: (Tab) -> Unit, resume: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val surface = scheme.surface
@@ -308,7 +337,7 @@ private fun Dock(tab: Tab, canResume: Boolean, choose: (Tab) -> Unit, resume: ()
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Surface(Modifier.weight(1f, fill = false), shape = CircleShape, color = scheme.surfaceContainerHighest, shadowElevation = 6.dp) {
                     Row(Modifier.height(64.dp).padding(horizontal = 6.dp), Arrangement.spacedBy(0.dp), Alignment.CenterVertically) {
-                        Tab.entries.forEach { t -> DockItem(t, t == tab, tight) { choose(t) } }
+                        shown.forEach { t -> DockItem(t, t == tab, tight) { choose(t) } }
                     }
                 }
                 if (canResume) {
@@ -342,7 +371,7 @@ private fun DockItem(tab: Tab, on: Boolean, tight: Boolean, onClick: () -> Unit)
     } }
 }
 
-private fun navigator(tab: Tab, stack: NavBackStack<NavKey>) = Go(
+private fun navigator(tab: Tab, stack: NavBackStack<NavKey>, home: () -> Unit) = Go(
     to = { if (stack.lastOrNull() != it) stack.add(it) },
     open = { manga, origin ->
         // On two panes a new selection replaces the open one instead of stacking. Similar titles stack.
@@ -353,7 +382,7 @@ private fun navigator(tab: Tab, stack: NavBackStack<NavKey>) = Go(
         val key = if (manga.novel) NovelKey(chapter.id, manga.seed) else ReaderKey(chapter.id, manga.seed)
         if (stack.lastOrNull().let { it !is ReaderKey && it !is NovelKey }) stack.add(key)
     },
-    back = { if (stack.size > 1) stack.removeAt(stack.lastIndex) },
+    back = { if (stack.size > 1) stack.removeAt(stack.lastIndex) else home() },
 )
 
 @Composable
@@ -379,7 +408,7 @@ private fun tabEntries(tab: Tab, stack: NavBackStack<NavKey>, go: Go): List<NavE
             entry<GenresKey>(metadata = list) { Scoped { GenresScreen(go) } }
             entry<DownloadsKey>(metadata = list) { Scoped { DownloadsScreen(go) } }
             entry<SourcesKey> { SourcesScreen(go) }
-            entry<StatsKey> { StatsScreen(go.back) }
+            entry<StatsKey> { StatsScreen(go) }
             entry<AboutKey> { AboutScreen(go) }
             entry<SettingsKey> { SettingsScreen(go) }
             entry<SettingsPageKey> { key -> SettingsPage(key.page, go) }

@@ -5,6 +5,9 @@ import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavKey
 import app.komanoki.ui.browse.DuplicatesScreen
 import app.komanoki.ui.browse.MigrateScreen
+import app.komanoki.ui.discover.DiscoverScreen
+import app.komanoki.ui.marks.MarksScreen
+import app.komanoki.ui.stats.WrapScreen
 import app.komanoki.ui.news.ArticleScreen
 import app.komanoki.ui.news.NewsScreen
 import app.komanoki.ui.novel.NovelScreen
@@ -17,5 +20,8 @@ fun EntryProviderScope<NavKey>.more(go: Go) {
     entry<NewsKey> { NewsScreen(go) }
     entry<NovelKey> { key -> NovelScreen(key.chapterId, key.seed, go.back) }
     entry<MigrateKey> { key -> MigrateScreen(key.ids, go) }
+    entry<DiscoverKey> { DiscoverScreen(go) }
+    entry<WrapKey> { WrapScreen(go) }
+    entry<MarksKey> { MarksScreen(go) }
     entry<DuplicatesKey> { DuplicatesScreen(go) }
 }

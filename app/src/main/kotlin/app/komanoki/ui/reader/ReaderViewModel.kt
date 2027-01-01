@@ -1,5 +1,7 @@
 package app.komanoki.ui.reader
 
+import app.komanoki.widget.ReadingWidget
+import app.komanoki.data.secret
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -176,7 +178,7 @@ class ReaderViewModel(
                 val start = if (page >= 0) page.coerceIn(0, part.pages.lastIndex) else if (atEnd) part.pages.lastIndex else if (fromStart || chapter.read) 0 else chapter.lastPage.coerceIn(0, part.pages.lastIndex)
                 current = part.pages[start]
                 ui.update { it.copy(parts = listOf(part), loading = false) }
-                if (!c.settings.state.value.incognito) c.db.manga().touch(manga.id, System.currentTimeMillis())
+                if (!c.settings.state.value.secret(manga)) c.db.manga().touch(manga.id, System.currentTimeMillis())
                 c.db.manga().clearNew(manga.id)
                 onPage(part.pages[start])
             } catch (e: CancellationException) {
@@ -376,7 +378,7 @@ class ReaderViewModel(
         val manga = ui.value.manga ?: return
         val row = Session(mangaId = manga.id, startedAt = sitting, seconds = sittingSeconds, pages = sittingPages, strip = ui.value.mode == ReaderMode.LongStrip)
         sitting = System.currentTimeMillis(); sittingPages = 0; sittingSeconds = 0
-        if (row.seconds >= 5 && !c.settings.state.value.incognito) c.scope.launch { c.db.taste().add(row) }
+        if (row.seconds >= 5 && !c.settings.state.value.secret(manga)) c.scope.launch { c.db.taste().add(row) }
     }
 
     private fun save() {
@@ -387,7 +389,7 @@ class ReaderViewModel(
 
     private fun store(part: Part, index: Int, finished: Boolean) {
         saveJob?.cancel()
-        if (c.settings.state.value.incognito) return
+        if (ui.value.manga?.let { c.settings.state.value.secret(it) } != false) return
         val pages = newPages.also { newPages = 0 }
         val time = seconds.also { seconds = 0 }
         // The app scope lets this finish even when the screen is going away.
@@ -400,7 +402,7 @@ class ReaderViewModel(
         }
     }
 
-    override fun onCleared() { save(); sat() }
+    override fun onCleared() { save(); sat(); c.scope.launch { ReadingWidget.refresh(c.app) } }
 
     private class Unwanted : Exception()
 

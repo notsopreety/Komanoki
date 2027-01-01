@@ -77,6 +77,7 @@ class Mover(private val c: Container) {
         val current = db.manga().get(to.id) ?: return@withContext
         db.manga().update(
             current.copy(
+                myScore = if (current.myScore > 0) current.myScore else from.myScore,
                 inLibrary = true, addedAt = from.addedAt.takeIf { it > 0 } ?: System.currentTimeMillis(), lastReadAt = maxOf(from.lastReadAt, current.lastReadAt),
                 readerMode = from.readerMode ?: current.readerMode, notes = if (o.notes) from.notes ?: current.notes else current.notes, favourite = if (o.keepOld) current.favourite else from.favourite,
             ),

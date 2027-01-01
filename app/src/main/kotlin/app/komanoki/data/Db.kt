@@ -315,6 +315,13 @@ interface MangaDao {
     @Update
     suspend fun update(manga: Manga)
 
+    /** Titles seen before whose name has [text] in it, known ones first. */
+    @Query("SELECT title FROM manga WHERE novel = :novel AND (adult = 0 OR :adult) AND title LIKE '%' || :text || '%' GROUP BY title ORDER BY MAX(inLibrary) DESC, MAX(lastReadAt) DESC, LENGTH(title) LIMIT 8")
+    suspend fun suggest(text: String, novel: Boolean, adult: Boolean): List<String>
+
+    @Query("SELECT DISTINCT author FROM manga WHERE (adult = 0 OR :adult) AND author LIKE '%' || :text || '%' ORDER BY LENGTH(author) LIMIT 8")
+    suspend fun suggestAuthors(text: String, adult: Boolean): List<String>
+
     @Query("UPDATE manga SET inLibrary = :value, addedAt = :now WHERE id = :id")
     suspend fun setInLibrary(id: Long, value: Boolean, now: Long)
 

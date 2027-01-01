@@ -60,7 +60,7 @@ class ReadingWidget : GlanceAppWidget() {
         val s = c.settings.state.value
         // A locked app should not tell on its owner from the home screen.
         val hidden = s.appLock || s.hideInRecents
-        val entries = if (hidden) emptyList() else c.db.manga().reading(6).first().map { r ->
+        val entries = if (hidden) emptyList() else c.db.manga().reading(12).first().filterNot { s.adultQuiet && it.manga.adult }.take(6).map { r ->
             val request = ImageRequest.Builder(context).data(r.manga.cover?.let { Cover(r.manga.source, it) }).size(180, 260).allowHardware(false).build()
             Entry(r.manga.id, r.manga.title, r.chapterName, withTimeoutOrNull(4_000) { (c.imageLoader.execute(request) as? SuccessResult)?.image?.toBitmap() })
         }
@@ -110,7 +110,12 @@ class ReadingWidget : GlanceAppWidget() {
     }
 
     companion object {
-        suspend fun refresh(context: Context) { runCatching { ReadingWidget().updateAll(context) } }
+        /** Brings the widgets and the launcher shortcuts up to date. */
+        suspend fun refresh(context: Context) {
+            runCatching { ReadingWidget().updateAll(context) }
+            runCatching { ShelfWidget().updateAll(context) }
+            runCatching { shortcuts(context) }
+        }
     }
 }
 

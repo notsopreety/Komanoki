@@ -1,5 +1,6 @@
 package app.komanoki.ui.home
 
+import app.komanoki.ui.DiscoverKey
 import androidx.core.content.edit
 import android.provider.Settings
 import androidx.compose.animation.core.animateDpAsState
@@ -365,6 +366,7 @@ fun HomeScreen(go: Go) {
                     wide("feed") {
                         Row(Modifier.padding(top = 16.dp, bottom = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                             Choice(Feed.entries, feed, { vm.feed.value = it }, { it.label }, Modifier.weight(1f).widthIn(max = 420.dp))
+                            FilledTonalIconButton({ go.to(DiscoverKey) }, IconButtonDefaults.shapes(), Modifier.size(48.dp)) { Symbol(R.drawable.ic_auto_awesome, "Discover") }
                             if (s.homeNovels) FilledTonalIconButton({ go.to(NewsKey) }, IconButtonDefaults.shapes(), Modifier.size(48.dp)) { Symbol(R.drawable.ic_newspaper, "News") }
                         }
                     }
@@ -378,7 +380,10 @@ fun HomeScreen(go: Go) {
                     if (forYou.isNotEmpty() && !ui.more && !ui.loading) {
                         wide("foryou") {
                             Column {
-                                Heading("You might like")
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.weight(1f)) { Heading("You might like") }
+                                    TextButton({ go.to(DiscoverKey) }, shapes = ButtonDefaults.shapes()) { Text("More") }
+                                }
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     items(forYou, key = { it.title }) { SuggestionTile(it, { go.to(SearchKey(it.title)) }, Modifier.width(116.dp)) }
                                 }
@@ -438,6 +443,7 @@ private fun UpdateCard(version: String, onClick: () -> Unit) = Surface(
 private fun Hero(items: List<Manga>, pager: PagerState, open: (Manga) -> Unit, save: (Manga) -> Unit) {
     val dragged by pager.interactionSource.collectIsDraggedAsState()
     val context = LocalContext.current
+    val c = LocalContainer.current
     val owner = LocalLifecycleOwner.current
     val motion = MaterialTheme.motionScheme
     // Turning by itself waits while a finger rests on it, while the page is hidden, and when animations are off.
@@ -453,7 +459,7 @@ private fun Hero(items: List<Manga>, pager: PagerState, open: (Manga) -> Unit, s
     val manga = items.turning(pager.currentPage) ?: return
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         HorizontalPager(
-            pager, contentPadding = PaddingValues(horizontal = 88.dp), pageSpacing = 4.dp, beyondViewportPageCount = 1, key = { it },
+            pager, contentPadding = PaddingValues(horizontal = 66.dp), pageSpacing = 4.dp, beyondViewportPageCount = 1, key = { it },
             pageSize = PageSize.Fill, modifier = Modifier.fillMaxWidth().height(300.dp),
         ) { i ->
             val item = items.turning(i) ?: return@HorizontalPager
@@ -485,9 +491,9 @@ private fun Hero(items: List<Manga>, pager: PagerState, open: (Manga) -> Unit, s
         }
         AnimatedContent(manga, label = "title", transitionSpec = { fadeIn() togetherWith fadeOut() }) { m ->
             // A steady height: what follows must not jump as titles change.
-            Column(Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 104.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+            Column(Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 104.dp), Arrangement.Top, Alignment.CenterHorizontally) {
                 Text(m.title, style = MaterialTheme.typography.headlineSmallEmphasized, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val facts = m.genres.take(3).ifEmpty { listOfNotNull(m.state.takeIf { it != Status.Unknown }?.label) }
+                val facts = m.genres.take(3).ifEmpty { listOfNotNull(m.state.takeIf { it != Status.Unknown }?.label, (m.author ?: c.catalogs.all.value.firstOrNull { it.id == m.source }?.name)?.takeIf { it.isNotBlank() }) }
                 if (facts.isNotEmpty()) Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(6.dp)) { facts.forEach { Pill(it) } }
             }
         }

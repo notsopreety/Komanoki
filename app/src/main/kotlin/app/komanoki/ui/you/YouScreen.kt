@@ -74,7 +74,9 @@ import app.komanoki.ui.Go
 import app.komanoki.ui.NewsKey
 import app.komanoki.ui.SettingsKey
 import app.komanoki.ui.SettingsPageKey
+import app.komanoki.ui.MarksKey
 import app.komanoki.ui.StatsKey
+import app.komanoki.ui.WrapKey
 import app.komanoki.ui.TrackersKey
 import app.komanoki.ui.UpdateKey
 import app.komanoki.ui.browse.Pick
@@ -181,7 +183,9 @@ fun YouScreen(go: Go) {
                         Row4(R.drawable.ic_download, "Downloads", if (waiting > 0) "$waiting waiting" else "Saved chapters") { go.to(DownloadsKey) },
                         Row4(R.drawable.ic_label, "Shelves", "Group your library") { go.to(CategoriesKey) },
                         Row4(R.drawable.ic_sync, "Trackers", "AniList, MyAnimeList, Kitsu and more") { go.to(TrackersKey) },
+                        Row4(R.drawable.ic_bookmark, "Bookmarks", "Pages you marked while reading") { go.to(MarksKey) },
                         Row4(R.drawable.ic_local_library, "Reading stats", "Pages, time and streak") { go.to(StatsKey) },
+                        Row4(R.drawable.ic_auto_awesome, "Your year", "Your reading as a story to share") { go.to(WrapKey) },
                         Row4(R.drawable.ic_cloud_sync, "Backup and sync", "Keep your library safe") { go.to(SettingsPageKey("data")) },
                         Row4(R.drawable.ic_newspaper, "News", "From the world of manga and anime") { go.to(NewsKey) },
                         Row4(R.drawable.ic_settings, "Settings", "Look, reader, privacy") { go.to(SettingsKey) },

@@ -1,5 +1,8 @@
 package app.komanoki.data
 
+import app.komanoki.source.ParserCatalog
+import kotlinx.coroutines.TimeoutCancellationException
+import app.komanoki.source.Origin
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.key
@@ -36,12 +39,32 @@ class Library(private val db: Db, private val catalogs: Catalogs, private val fi
 
     suspend fun source(id: Long): Catalog = catalogs.get(id)
 
+    /** Remembers how well a source answers. Being offline or leaving the page says nothing about it. */
+    private suspend fun <T> asked(id: Long, block: suspend (Catalog) -> T): T {
+        val catalog = source(id)
+        val start = System.nanoTime()
+        suspend fun note(ok: Boolean) { if (catalog.info.origin != Origin.Local) runCatching { db.health().report(id, ok, ((System.nanoTime() - start) / 1_000_000).toInt()) } }
+        return try {
+            block(catalog).also { note(true) }
+        } catch (e: TimeoutCancellationException) {
+            note(false)
+            throw e
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!e.isOffline()) note(false)
+            throw e
+        }
+    }
+
     suspend fun list(sourceId: Long, query: Query, page: Int, seen: Int): Listing = io {
-        val catalog = source(sourceId)
-        store(catalog, catalog.list(query, page, seen))
+        asked(sourceId) { store(it, it.list(query, page, seen)) }
     }
 
     suspend fun search(sourceId: Long, text: String): Listing = list(sourceId, Query(Sort.Popular, text), 1, 0)
+
+    /** Sources that cannot look for people get the name as plain words. */
+    suspend fun searchAuthor(sourceId: Long, name: String): Listing = list(sourceId, if (source(sourceId) is ParserCatalog) Query(Sort.Popular, author = name) else Query(Sort.Popular, name), 1, 0)
 
     suspend fun related(row: Manga): List<Manga> = io {
         val catalog = source(row.source)
@@ -58,7 +81,7 @@ class Library(private val db: Db, private val catalogs: Catalogs, private val fi
     /** Fetches details and chapters. Reading progress is preserved. Returns how many chapters are new. */
     suspend fun refresh(id: Long): Int = io {
         val row = manga.get(id) ?: return@io 0
-        val result = source(row.source).details(row)
+        val result = asked(row.source) { it.details(row) }
         val list = result.chapters.distinctBy { it.url }
             .mapIndexed { i, c -> c.copy(mangaId = id, position = i, name = c.name.ifEmpty { "Chapter" }) }
         val fresh = chapters.sync(id, list)
@@ -140,7 +163,7 @@ class Library(private val db: Db, private val catalogs: Catalogs, private val fi
     /** A saved chapter opens without touching the network. */
     suspend fun pages(row: Manga, chapter: Chapter): List<PageRef> = io {
         if (chapter.downloaded) files.list(chapter).ifEmpty { null }?.let { saved -> return@io saved.map { PageRef("", "") } }
-        source(row.source).pages(row, chapter)
+        asked(row.source) { it.pages(row, chapter) }
     }
 
     suspend fun next(chapter: Chapter): Chapter? =
@@ -165,7 +188,7 @@ class Library(private val db: Db, private val catalogs: Catalogs, private val fi
     /** A novel chapter as HTML; a saved one comes from the device. */
     suspend fun text(row: Manga, chapter: Chapter): String = io {
         if (chapter.downloaded) files.list(chapter).firstOrNull()?.let { return@io it.readText() }
-        source(row.source).text(row, chapter).ifBlank { error("The source returned an empty chapter") }
+        asked(row.source) { it.text(row, chapter).ifBlank { error("The source returned an empty chapter") } }
     }
 
     private suspend fun <T> io(block: suspend () -> T): T = withContext(Dispatchers.IO) { block() }
@@ -174,6 +197,8 @@ class Library(private val db: Db, private val catalogs: Catalogs, private val fi
         const val DAY = 86_400_000L
     }
 }
+
+fun Throwable.isOffline() = friendly() == "You seem to be offline"
 
 /** Short, human explanation for a failed request. */
 fun Throwable.friendly(): String {

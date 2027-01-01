@@ -1,5 +1,7 @@
 package app.komanoki.work
 
+import kotlinx.coroutines.flow.first
+import androidx.core.content.edit
 import android.Manifest
 import android.app.Notification
 import android.app.PendingIntent
@@ -38,13 +40,16 @@ import uy.kohesive.injekt.api.get
 
 private const val DOWNLOADS = "downloads"
 private const val CHAPTERS = "chapters"
+private const val SUGGESTIONS = "suggestions"
 private const val DOWNLOAD_ID = 1
+private const val SUGGESTION_ID = 2
 
 private fun Context.notifier(): NotificationManagerCompat = NotificationManagerCompat.from(this).also {
     it.createNotificationChannelsCompat(
         listOf(
             NotificationChannelCompat.Builder(DOWNLOADS, NotificationManagerCompat.IMPORTANCE_LOW).setName("Downloads").build(),
             NotificationChannelCompat.Builder(CHAPTERS, NotificationManagerCompat.IMPORTANCE_DEFAULT).setName("New chapters").build(),
+            NotificationChannelCompat.Builder(SUGGESTIONS, NotificationManagerCompat.IMPORTANCE_LOW).setName("Suggestions").build(),
         ),
     )
 }
@@ -137,7 +142,7 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             wanted,
             onFresh = { manga, count ->
                 if (s.downloadNew) c.downloads.add(c.db.chapters().list(manga.id).filter { !it.read && it.foundAt > 0 && (manga.branch == null || it.branch == manga.branch) }.take(count))
-                if (context.mayNotify()) {
+                if (context.mayNotify() && !(s.adultQuiet && manga.adult)) {
                     @Suppress("MissingPermission")
                     context.notifier().notify(
                         manga.id.hashCode(),
@@ -165,6 +170,37 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 PeriodicWorkRequestBuilder<UpdateWorker>(s.checkEveryHours.toLong(), TimeUnit.HOURS).setInitialDelay(1, TimeUnit.HOURS)
                     .setConstraints(Constraints(requiredNetworkType = if (s.checkOnWifi) NetworkType.UNMETERED else NetworkType.CONNECTED, requiresBatteryNotLow = true)).build(),
             )
+        }
+    }
+}
+
+/** Now and then, one title the user may like. */
+class SuggestWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val context = applicationContext
+        val c = (context as App).container
+        if (!context.mayNotify() || c.settings.state.value.incognito) return Result.success()
+        val told = c.searches.getStringSet("suggested", emptySet()).orEmpty()
+        val pick = c.insights.forYou().first().firstOrNull { it.title !in told } ?: return Result.success()
+        c.searches.edit { putStringSet("suggested", told + pick.title) }
+        val tap = PendingIntent.getActivity(
+            context, SUGGESTION_ID, Intent(context, MainActivity::class.java).setAction(MainActivity.FIND).putExtra(MainActivity.FIND, pick.title).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val quiet = c.settings.state.value.quietNotifications
+        @Suppress("MissingPermission")
+        context.notifier().notify(
+            SUGGESTION_ID,
+            NotificationCompat.Builder(context, SUGGESTIONS).setSmallIcon(R.drawable.ic_notification).setContentTitle(if (quiet) "A suggestion for you" else pick.title)
+                .setContentText(if (quiet) null else "Readers of your titles like this one" + if (pick.genres.isEmpty()) "" else " · ${pick.genres.take(3).joinToString()}").setAutoCancel(true).setContentIntent(tap).build(),
+        )
+        return Result.success()
+    }
+
+    companion object {
+        fun schedule(context: Context, on: Boolean) {
+            val work = WorkManager.getInstance(context)
+            if (on) work.enqueueUniquePeriodicWork(SUGGESTIONS, ExistingPeriodicWorkPolicy.UPDATE, PeriodicWorkRequestBuilder<SuggestWorker>(3, TimeUnit.DAYS).setInitialDelay(1, TimeUnit.DAYS).build()) else work.cancelUniqueWork(SUGGESTIONS)
         }
     }
 }

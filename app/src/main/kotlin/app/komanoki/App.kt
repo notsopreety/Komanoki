@@ -68,7 +68,7 @@ import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.injectLazy
 
 /** Hand-wired dependencies. Everything heavy is lazy so the first frame does not wait for it. */
-class Container(private val app: Application) {
+class Container(val app: Application) {
     /** Outlives screens: used for writes that must finish after the user leaves. */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val lowRam = DeviceUtil.isLowRamDevice(app)
@@ -91,7 +91,7 @@ class Container(private val app: Application) {
     private val transport by lazy { Transport(net, settings, network.client) }
     val images by lazy { ImageStore(library, diskCache, files, transport, network.client) }
     val imageLoader by lazy { buildImageLoader(app, diskCache, images, lowRam) }
-    val insights by lazy { Insights(db, network.client) }
+    val insights by lazy { Insights(db, settings, network.client) }
     val downloads by lazy { Downloads(db, library, files, transport, settings) { WorkManager.getInstance(app) } }
     val backup by lazy { Backup(db, catalogs, settings, stores, plugins) }
     val network: NetworkHelper by injectLazy()

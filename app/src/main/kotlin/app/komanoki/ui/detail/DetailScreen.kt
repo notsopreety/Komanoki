@@ -1,5 +1,11 @@
 package app.komanoki.ui.detail
 
+import app.komanoki.ui.components.Line
+import app.komanoki.image.PageImage
+import app.komanoki.data.MarkItem
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.scaleIn
 import app.komanoki.ui.components.FitLabel
 import app.komanoki.ui.components.Page
 import android.Manifest
@@ -230,6 +236,41 @@ class DetailViewModel(private val app: App, private val id: Long) : ViewModel() 
         }
     }
 
+    val marks = c.db.marks().of(id).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val pace = c.db.taste().pace().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** The pages of the chapter the user is in. Null while they are on their way. */
+    val pages = MutableStateFlow<Pair<Long, List<PageImage>>?>(null)
+    val pagesError = MutableStateFlow<String?>(null)
+
+    fun loadPages(chapter: Chapter) {
+        if (pages.value?.first == chapter.id) return
+        pages.value = null
+        pagesError.value = null
+        viewModelScope.launch {
+            try {
+                val row = c.db.manga().get(id) ?: return@launch
+                pages.value = chapter.id to c.library.pages(row, chapter).mapIndexed { i, p -> PageImage(row.source, row.id, chapter.id, i, p.url, p.imageUrl) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                pagesError.value = e.friendly()
+            }
+        }
+    }
+
+    fun unmark(m: MarkItem) = viewModelScope.launch { c.db.marks().remove(m.mark.chapterId, m.mark.page) }
+    fun score(n: Int) = viewModelScope.launch { c.db.taste().score(id, n) }
+
+    /** Keeps a copy, so it stays whatever becomes of the source it came from. */
+    fun useCover(cover: Cover) = viewModelScope.launch(Dispatchers.IO) {
+        runCatching {
+            val file = app.filesDir.resolve("covers").apply { mkdirs() }.resolve("$id-${System.currentTimeMillis()}")
+            c.images.cover(cover).use { it.data.toFile().copyTo(file, true) }
+            c.db.manga().get(id)?.let { edit(it.copy(cover = file.toURI().toString())) }
+        }.onFailure { message.value = it.friendly() }
+    }
+
     fun setBranch(branch: String) = viewModelScope.launch { c.db.manga().setBranch(id, branch) }
 
     fun download(chapters: List<Chapter>) = viewModelScope.launch { c.downloads.add(chapters) }
@@ -336,7 +377,7 @@ class DetailViewModel(private val app: App, private val id: Long) : ViewModel() 
     }
 }
 
-private enum class Section(val label: String) { Chapters("Chapters"), Details("Details"), Similar("Similar") }
+private enum class Section(val label: String) { Chapters("Chapters"), Pages("Pages"), Details("Details"), Similar("Similar") }
 
 @Composable
 fun DetailScreen(id: Long, sharedKey: String, go: Go) {
@@ -356,6 +397,11 @@ fun DetailScreen(id: Long, sharedKey: String, go: Go) {
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it); vm.message.value = null } }
     var section by rememberSaveable { mutableStateOf(Section.Chapters) }
     LaunchedEffect(section) { if (section == Section.Similar) vm.loadRelated() }
+    val marks by vm.marks.collectAsStateWithLifecycle()
+    val pace by vm.pace.collectAsStateWithLifecycle()
+    val pages by vm.pages.collectAsStateWithLifecycle()
+    val pagesError by vm.pagesError.collectAsStateWithLifecycle()
+    val s = LocalSettings.current
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     var menu by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(emptySet<Long>()) }
@@ -405,6 +451,7 @@ fun DetailScreen(id: Long, sharedKey: String, go: Go) {
                                 @Composable fun entry(text: String, icon: Int, act: () -> Unit) = DropdownMenuItem({ Text(text) }, { menu = false; act() }, leadingIcon = { Symbol(icon) })
                                 entry("Shelves", R.drawable.ic_label) { sheet = Sheet.Shelves }
                                 entry("Notes", R.drawable.ic_edit) { sheet = Sheet.Notes }
+                                entry(if ((m?.myScore ?: 0) > 0) "Your score: ${m?.myScore}" else "Give a score", R.drawable.ic_star) { sheet = Sheet.Score }
                                 entry("Edit details", R.drawable.ic_format_paint) { sheet = Sheet.Edit }
                                 entry("Move to another source", R.drawable.ic_swap_horiz) { go.to(MigrateKey(listOf(id))) }
                                 if (groups.size > 1) entry("Scanlation groups", R.drawable.ic_group) { sheet = Sheet.Groups }
@@ -423,12 +470,13 @@ fun DetailScreen(id: Long, sharedKey: String, go: Go) {
             },
             floating = {
                 val resume = state?.resume
-                if (resume != null && selected.isEmpty()) {
+                // At the top the page has a bigger button of its own.
+                AnimatedVisibility(resume != null && selected.isEmpty() && scrolled, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
+                    if (resume == null) return@AnimatedVisibility
                     val started = state.chapters.any { it.lastReadAt > 0 }
-                    ExtendedFloatingActionButton(
-                        onClick = { go.read(resume, state.manga) }, expanded = !scrolled, icon = { Symbol(R.drawable.ic_play_arrow, if (started) "Continue ${resume.name}" else "Start reading") },
-                        text = { Text(if (started) "Continue" else "Start") }, containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
-                    )
+                    FloatingActionButton({ go.read(resume, state.manga) }, containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary) {
+                        Symbol(R.drawable.ic_play_arrow, if (started) "Continue ${resume.name}" else "Start reading")
+                    }
                 }
             },
         ) { padding ->
@@ -436,6 +484,8 @@ fun DetailScreen(id: Long, sharedKey: String, go: Go) {
                 Loading(Modifier.padding(padding))
                 return@Page
             }
+            LaunchedEffect(section, state.resume?.id) { if (section == Section.Pages) state.resume?.let(vm::loadPages) }
+            val wide = LocalConfiguration.current.screenWidthDp >= 600
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                 Backdrop(
                     state.manga,
@@ -459,14 +509,24 @@ fun DetailScreen(id: Long, sharedKey: String, go: Go) {
                             track = { sheet = Sheet.Track }, web = { scope.launch { vm.webUrl(state.manga)?.let { go.to(WebKey(it, state.manga.source)) } } }, notes = { sheet = Sheet.Notes },
                         )
                     }
+                    state.resume?.let { resume ->
+                        item(key = "resume", contentType = "resume") {
+                            ResumeBar(resume, state.chapters.any { it.lastReadAt > 0 }, mine.count { !it.read }, remember(mine, pace) { if (state.novel) null else estimate(mine, pace) }) { go.read(resume, state.manga) }
+                        }
+                    }
                     item(key = "about", contentType = "about") { About(state.manga) { go.to(GenreKey(it, state.manga.source, state.manga.id)) } }
                     if (!state.manga.notes.isNullOrBlank()) item(key = "notes") {
                         Surface({ sheet = Sheet.Notes }, Modifier.fillMaxWidth().padding(top = 12.dp), shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.tertiaryContainer) {
                             Markdown(state.manga.notes, Modifier.padding(20.dp, 14.dp))
                         }
                     }
-                    item(key = "sections", contentType = "sections") { Choice(Section.entries, section, { section = it }, { it.label }, Modifier.padding(top = 20.dp, bottom = 4.dp)) }
+                    item(key = "sections", contentType = "sections") { Choice(Section.entries.filter { it != Section.Pages || !state.novel }, section, { section = it }, { it.label }, Modifier.padding(top = 20.dp, bottom = 4.dp)) }
+                    if (section == Section.Pages) {
+                        pages(marks, pages?.takeIf { it.first == state.resume?.id }?.second, state.resume, pagesError, state.manga.seed, if (wide) 6 else 3, go, { vm.unmark(it) }) { state.resume?.let(vm::loadPages) }
+                        return@LazyColumn
+                    }
                     if (section == Section.Details) {
+                        item(key = "score") { Line("Your score", body = if (state.manga.myScore > 0) "${state.manga.myScore} of 10" else "Not scored yet", icon = R.drawable.ic_star) { sheet = Sheet.Score } }
                         details(state.manga, insight, { go.to(GenreKey(it)) }) { go.to(SearchKey(it)) }
                         return@LazyColumn
                     }
@@ -487,6 +547,7 @@ fun DetailScreen(id: Long, sharedKey: String, go: Go) {
                                         val missing = remember(mine) { missing(mine) }
                                         if (missing > 0) Text("$missing missing at this source", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                                     }
+                                    Tool(if (s.chapterGrid) R.drawable.ic_format_list else R.drawable.ic_view_day, if (s.chapterGrid) "Show as list" else "Show as tiles") { c.settings.update { copy(chapterGrid = !chapterGrid) } }
                                     Tool(R.drawable.ic_search, "Find a chapter") { find = "" }
                                     Tool(R.drawable.ic_swap_vert, if (newestFirst) "Show oldest first" else "Show newest first") { newestFirst = !newestFirst }
                                 }
@@ -504,7 +565,9 @@ fun DetailScreen(id: Long, sharedKey: String, go: Go) {
                             else -> Message(R.drawable.ic_menu_book, "No chapters", "The source lists none for this title.", action = "Search other sources", onAction = { go.to(SearchKey(state.manga.title)) })
                         }
                     }
-                    itemsIndexed(chapters, key = { _, x -> x.id }, contentType = { _, _ -> "chapter" }) { i, chapter ->
+                    fun toggle(x: Chapter) { selected = if (x.id in selected) selected - x.id else selected + x.id }
+                    if (s.chapterGrid) chapterGrid(chapters, if (wide) 8 else 5, selected, { if (selected.isEmpty()) go.read(it, state.manga) else toggle(it) }, ::toggle)
+                    else itemsIndexed(chapters, key = { _, x -> x.id }, contentType = { _, _ -> "chapter" }) { i, chapter ->
                         SwipeRow(chapter, vm) {
                             ChapterRow(
                                 chapter, i, chapters.size, state.queue[chapter.id], chapter.id in selected,
@@ -535,7 +598,9 @@ fun DetailScreen(id: Long, sharedKey: String, go: Go) {
             Sheet.Track -> TrackSheet(state.manga, go) { sheet = null }
             Sheet.Notes -> NotesSheet(state.manga.notes.orEmpty(), { sheet = null }) { vm.setNotes(it) }
             Sheet.Edit -> EditSheet(state.manga, { sheet = null }, { vm.undoEdits() }) { vm.edit(it) }
-            Sheet.Cover -> CoverDialog(state.manga, vm) { sheet = null }
+            Sheet.Cover -> CoverDialog(state.manga, vm, { sheet = Sheet.Covers }) { sheet = null }
+            Sheet.Covers -> CoverFinder(state.manga, { sheet = null }) { vm.useCover(it) }
+            Sheet.Score -> ScoreDialog(state.manga.myScore, { sheet = null }) { vm.score(it) }
             Sheet.Epub -> EpubSheet(state.manga, state.chapters) { sheet = null }
             Sheet.Groups -> Pick("Show chapters by", groups, groups.indices.filter { groups[it] !in hidden }.toSet(), true, { sheet = null }) { shown -> vm.hideGroups(groups.filterIndexed { i, _ -> i !in shown }.toSet()) }
             null -> {}
@@ -543,7 +608,7 @@ fun DetailScreen(id: Long, sharedKey: String, go: Go) {
     }
 }
 
-private enum class Sheet { Download, Shelves, Track, Notes, Edit, Cover, Epub, Groups }
+private enum class Sheet { Download, Shelves, Track, Notes, Edit, Cover, Covers, Score, Epub, Groups }
 
 private enum class ChapterFilter(val label: String) {
     All("All"), Unread("Unread"), Saved("Saved"), Marked("Bookmarked");
@@ -584,6 +649,7 @@ private fun Header(ui: DetailUi, sharedKey: String, go: Go, cover: () -> Unit) {
                         val days = ((manga.nextAt - System.currentTimeMillis()) / 86_400_000L + 1).toInt()
                         Pill(if (days == 1) "Next tomorrow" else "Next in $days days", R.drawable.ic_schedule)
                     }
+                    if (manga.myScore > 0) Pill("Yours: ${manga.myScore}", R.drawable.ic_star, MaterialTheme.colorScheme.tertiaryContainer)
                     if (ui.sourceName.isNotEmpty()) Pill(ui.sourceName)
                 }
             }
@@ -729,7 +795,7 @@ private fun EditSheet(manga: Manga, close: () -> Unit, undo: () -> Unit, save: (
 }
 
 @Composable
-private fun CoverDialog(manga: Manga, vm: DetailViewModel, close: () -> Unit) {
+private fun CoverDialog(manga: Manga, vm: DetailViewModel, others: () -> Unit, close: () -> Unit) {
     val c = LocalContainer.current
     val context = LocalContext.current
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) vm.useCover(uri); close() }
@@ -739,6 +805,7 @@ private fun CoverDialog(manga: Manga, vm: DetailViewModel, close: () -> Unit) {
             HorizontalFloatingToolbar(true, Modifier.padding(top = 20.dp)) {
                 Tool(R.drawable.ic_share, "Share cover") { close(); c.scope.launch { shareCover(context, c, manga) } }
                 Tool(R.drawable.ic_image, "Use another picture") { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                Tool(R.drawable.ic_search, "Covers from other sources", onClick = others)
                 if (manga.locked.orEmpty().contains("cover")) Tool(R.drawable.ic_refresh, "Back to the original") { vm.undoEdits(); close() }
             }
         }

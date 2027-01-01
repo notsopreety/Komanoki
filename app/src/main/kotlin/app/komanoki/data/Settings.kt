@@ -37,7 +37,7 @@ enum class Quality(val label: String, val hint: String) {
 enum class PageTint(val label: String) { None("None"), Warm("Warm"), Grey("Grey"), Invert("Invert") }
 
 enum class LibrarySort(val label: String) {
-    Recent("Recently read"), Updated("Latest chapter"), Unread("Most unread"), Title("Title"), Added("Date added"), Chapters("Most chapters"), Random("Shuffle"),
+    Recent("Recently read"), Updated("Latest chapter"), Unread("Most unread"), Title("Title"), Added("Date added"), Chapters("Most chapters"), Score("Your score"), Random("Shuffle"),
 }
 
 enum class LibraryView(val label: String) { Comfortable("Comfortable"), Compact("Compact"), Covers("Covers only"), List("List") }
@@ -99,6 +99,9 @@ data class SavedSearch(
     val native: JsonArray? = null,
 )
 
+/** What a cover in the library says about your progress. */
+enum class ProgressStyle(val label: String) { None("Nothing"), Read("Percent read"), Left("Percent left"), ChaptersRead("Chapters read"), ChaptersLeft("Chapters left") }
+
 @Serializable
 data class Swap(val find: String, val with: String, val pattern: Boolean = false)
 
@@ -132,6 +135,12 @@ data class AppSettings(
     val searches: List<SavedSearch> = emptyList(),
     /** Words to swap while a novel is read. */
     val swaps: List<Swap> = emptyList(),
+    /** Places in the dock, by name. Home and You are always there. */
+    val tabs: List<String> = listOf("Home", "Library", "Activity", "Browse", "You"),
+    val startTab: String = "Home",
+    val confirmExit: Boolean = false,
+    /** The shelf the library widget shows; 0 is everything. */
+    val widgetShelf: Long = 0,
     // Home and library
     val homeNovels: Boolean = false,
     val libraryView: LibraryView = LibraryView.Comfortable,
@@ -141,6 +150,16 @@ data class AppSettings(
     val badgeSaved: Boolean = false,
     val badgeSource: Boolean = false,
     val showCategoryTabs: Boolean = true,
+    val progress: ProgressStyle = ProgressStyle.None,
+    val chapterGrid: Boolean = false,
+    // Suggestions
+    /** Genres that are never suggested. */
+    val excludedGenres: List<String> = emptyList(),
+    val suggestNotify: Boolean = false,
+    /** Keeps adult titles out of history, statistics and trackers. */
+    val adultIncognito: Boolean = false,
+    /** Keeps adult titles out of notifications, suggestions, the widget and the shortcut. */
+    val adultQuiet: Boolean = true,
     // New chapters
     val checkEveryHours: Int = 8,
     val checkOnWifi: Boolean = false,
@@ -221,6 +240,9 @@ data class AppSettings(
     val name: String = "",
     val picture: String = "",
 )
+
+/** True when reading [m] should leave no trace. */
+fun AppSettings.secret(m: Manga) = incognito || (adultIncognito && m.adult)
 
 /** Small synchronous store, so the very first frame already has the right theme. */
 class Settings(private val prefs: SharedPreferences) {

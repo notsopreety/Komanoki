@@ -1,5 +1,8 @@
 package app.komanoki.ui.novel
 
+import app.komanoki.widget.ReadingWidget
+import app.komanoki.data.Session
+import app.komanoki.data.secret
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -167,6 +170,8 @@ class NovelViewModel(private val c: Container, private val saved: SavedStateHand
     private var nextJob: Job? = null
     private var saveJob: Job? = null
     private var seconds = 0
+    private var sittingSeconds = 0
+    private var sitting = System.currentTimeMillis()
     private var last = System.currentTimeMillis()
 
     init { open(saved["chapter"] ?: first) }
@@ -187,7 +192,7 @@ class NovelViewModel(private val c: Container, private val saved: SavedStateHand
                 val part = load(manga, chapter)
                 here = id to if (fromStart || chapter.read) 0 else chapter.lastPage.coerceIn(0, part.blocks.lastIndex)
                 ui.update { it.copy(parts = listOf(part), loading = false) }
-                if (!c.settings.state.value.incognito) c.db.manga().touch(manga.id, System.currentTimeMillis())
+                if (!c.settings.state.value.secret(manga)) c.db.manga().touch(manga.id, System.currentTimeMillis())
                 c.db.manga().clearNew(manga.id)
                 if (translated) translate(part)
             } catch (e: CancellationException) { throw e } catch (e: Exception) { ui.update { it.copy(loading = false, error = e.friendly()) } }
@@ -222,7 +227,9 @@ class NovelViewModel(private val c: Container, private val saved: SavedStateHand
         val before = here
         if (before == chapterId to block) return
         val now = System.currentTimeMillis()
-        seconds += ((now - last) / 1000).coerceIn(0, 60).toInt()
+        val spent = ((now - last) / 1000).coerceIn(0, 60).toInt()
+        seconds += spent
+        sittingSeconds += spent
         last = now
         here = chapterId to block
         if (before != null && before.first != chapterId) {
@@ -243,7 +250,7 @@ class NovelViewModel(private val c: Container, private val saved: SavedStateHand
     }
 
     private fun store(part: NovelPart, block: Int, finished: Boolean) {
-        if (c.settings.state.value.incognito) return
+        if (ui.value.manga?.let { c.settings.state.value.secret(it) } != false) return
         val time = seconds.also { seconds = 0 }
         c.scope.launch {
             val was = c.db.chapters().get(part.chapter.id)?.read == true
@@ -293,7 +300,15 @@ class NovelViewModel(private val c: Container, private val saved: SavedStateHand
         message.value = "Quote kept"
     }
 
-    override fun onCleared() = save()
+    override fun onCleared() {
+        save()
+        val manga = ui.value.manga ?: return
+        val secret = c.settings.state.value.secret(manga)
+        c.scope.launch {
+            if (sittingSeconds >= 5 && !secret) c.db.taste().add(Session(mangaId = manga.id, startedAt = sitting, seconds = sittingSeconds, pages = 0, strip = false))
+            ReadingWidget.refresh(c.app)
+        }
+    }
 }
 
 private data class Row1(val part: NovelPart, val index: Int) { val key get() = "${part.chapter.id}:$index" }

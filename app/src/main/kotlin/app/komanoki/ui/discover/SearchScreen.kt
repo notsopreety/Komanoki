@@ -1,5 +1,13 @@
 package app.komanoki.ui.discover
 
+import kotlinx.coroutines.flow.first
+import app.komanoki.ui.GenresKey
+import app.komanoki.ui.GenreKey
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -78,6 +86,8 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
+private enum class By(val label: String) { Title("Title"), Author("Author"), Genre("Genre") }
+
 data class SourceHits(
     val source: SourceInfo,
     val items: List<Manga>? = null,
@@ -99,14 +109,24 @@ class SearchViewModel(private val c: Container) : ViewModel() {
 
     fun forget(text: String) = keep(recent.value - text)
 
-    fun search(query: String, novels: Boolean) {
+    /** What the typed letters may become: from titles met before, never from the network. */
+    suspend fun suggest(text: String, novels: Boolean, author: Boolean): List<String> {
+        val adult = c.settings.state.value.showAdult
+        return if (author) c.db.manga().suggestAuthors(text, adult) else c.db.manga().suggest(text, novels, adult)
+    }
+
+    fun clear() { job?.cancel(); last = ""; hits.value = emptyList() }
+
+    fun search(query: String, novels: Boolean, author: Boolean = false) {
         val q = query.trim()
-        if (q.length < 2 || "$q$novels" == last) return
-        last = "$q$novels"
+        if (q.length < 2 || "$q$novels$author" == last) return
+        last = "$q$novels$author"
         if (!c.settings.state.value.incognito) keep((listOf(q) + (recent.value - q)).take(10))
         job?.cancel()
         job = viewModelScope.launch {
-            val sources = withContext(Dispatchers.Default) { c.catalogs.enabled.value.filter { it.novel == novels } }
+            val health = c.db.health().all().first().associateBy { it.source }
+            // The most dependable sources go first, so the first answers are good ones.
+            val sources = withContext(Dispatchers.Default) { c.catalogs.enabled.value.filter { it.novel == novels } }.sortedByDescending { health[it.id]?.score ?: 0.7f }
             val showAdult = c.settings.state.value.showAdult
             hits.value = sources.map { SourceHits(it) }
             val gate = Semaphore(6)
@@ -114,7 +134,7 @@ class SearchViewModel(private val c: Container) : ViewModel() {
                 launch {
                     gate.withPermit {
                         val result = try {
-                            val listing = withTimeout(25_000) { c.library.search(source.id, q) }
+                            val listing = withTimeout(25_000) { if (author) c.library.searchAuthor(source.id, q) else c.library.search(source.id, q) }
                             SourceHits(source, listing.items.filter { showAdult || !it.adult }.take(20))
                         } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
                             SourceHits(source, error = "Took too long to answer")
@@ -139,10 +159,21 @@ fun SearchScreen(initial: String, go: Go) {
     val hits by vm.hits.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf(initial) }
     var novels by rememberSaveable { mutableStateOf(container.settings.state.value.homeNovels) }
+    var by by rememberSaveable { mutableStateOf(By.Title) }
+    var hints by remember { mutableStateOf(emptyList<String>()) }
+    val genres by container.genres.all.collectAsStateWithLifecycle()
     var onlyHits by rememberSaveable { mutableStateOf(false) }
     val recent by vm.recent.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    fun submit(text: String) {
+        query = text
+        hints = emptyList()
+        keyboard?.hide()
+        if (by == By.Genre) { if (text.isNotBlank()) go.to(GenreKey(text.trim())) } else vm.search(text, novels, by == By.Author)
+    }
+    LaunchedEffect(Unit) { container.genres.load() }
     LaunchedEffect(Unit) {
         if (initial.isNotEmpty()) vm.search(initial, novels) else if (vm.hits.value.isEmpty()) focus.requestFocus()
     }
@@ -151,9 +182,21 @@ fun SearchScreen(initial: String, go: Go) {
         topBar = {
             Surface {
                 Column(Modifier.statusBarsPadding().padding(16.dp, 8.dp)) {
-                    SearchField(query, { query = it }, "Title or author", Modifier.focusRequester(focus), { keyboard?.hide(); vm.search(query, novels) }, { BackButton(go.back) })
+                    SearchField(
+                        query, { text ->
+                            query = text
+                            val t = text.trim()
+                            if (t.isEmpty()) vm.clear()
+                            scope.launch {
+                                val found = when { t.length < 2 -> emptyList(); by == By.Genre -> genres.map { it.name }.filter { it.contains(t, true) }.take(8); else -> vm.suggest(t, novels, by == By.Author) }
+                                if (query == text) hints = found
+                            }
+                        },
+                        by.label, Modifier.focusRequester(focus), { submit(query) }, { BackButton(go.back) },
+                    )
+                    Choice(By.entries, by, { by = it; hints = emptyList(); vm.clear() }, { it.label }, Modifier.padding(top = 8.dp))
                     Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                        Choice(listOf(false, true), novels, { novels = it; vm.search(query, it) }, { if (it) "Novels" else "Manga" }, Modifier.weight(1f))
+                        Choice(listOf(false, true), novels, { novels = it; if (by != By.Genre) vm.search(query, it, by == By.Author) }, { if (it) "Novels" else "Manga" }, Modifier.weight(1f))
                         FilterChip(onlyHits, { onlyHits = !onlyHits }, { Text("With results") })
                     }
                 }
@@ -170,12 +213,21 @@ fun SearchScreen(initial: String, go: Go) {
         ) {
             // Holds the scroll position at the top while faster sources slot in above slower ones.
             item(key = "top") { Spacer(Modifier.height(1.dp)) }
+            if (hints.isNotEmpty()) item(key = "hints") {
+                Column(Modifier.padding(16.dp, 4.dp), Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) { hints.forEachIndexed { i, h -> Line(h, i, hints.size, R.drawable.ic_search) { submit(h) } } }
+            }
+            if (hits.isEmpty() && hints.isEmpty() && genres.isNotEmpty()) item(key = "genres") {
+                Column(Modifier.padding(horizontal = 16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) { SectionTitle("Genres", Modifier.weight(1f)); TextButton({ go.to(GenresKey) }, shapes = ButtonDefaults.shapes()) { Text("All") } }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { genres.take(14).forEach { g -> SuggestionChip({ go.to(GenreKey(g.name)) }, { Text(g.name) }) } }
+                }
+            }
             if (hits.isEmpty() && recent.isNotEmpty()) {
                 item {
                     Column(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
                         SectionTitle("Recent searches")
                         recent.forEachIndexed { i, text ->
-                            Line(text, i, recent.size, R.drawable.ic_history, trail = { Tool(R.drawable.ic_close, "Forget $text") { vm.forget(text) } }) { query = text; keyboard?.hide(); vm.search(text, novels) }
+                            Line(text, i, recent.size, R.drawable.ic_history, trail = { Tool(R.drawable.ic_close, "Forget $text") { vm.forget(text) } }) { submit(text) }
                         }
                     }
                 }

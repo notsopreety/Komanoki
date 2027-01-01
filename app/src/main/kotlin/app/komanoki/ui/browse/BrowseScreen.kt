@@ -337,7 +337,14 @@ private fun MigrateList(go: Go) {
             "Move titles to another source when one closes or falls behind. Your progress, shelves and trackers move along.",
             Modifier.padding(8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Line("Find duplicates", 0, 1, R.drawable.ic_content_copy, "The same title saved from more than one source") { go.to(DuplicatesKey) }
+        val health by remember { c.db.health().all() }.collectAsStateWithLifecycle(emptyList())
+        // Gone, or failing nearly every time on this device.
+        val dead = counts.filter { n -> all.isNotEmpty() && n.source > 0 && (all.none { it.id == n.source && !it.broken } || (health.firstOrNull { it.source == n.source }?.score ?: 1f) < 0.2f) }
+        Line(
+            "Fix titles that stopped working", 0, 2, R.drawable.ic_build,
+            if (dead.isEmpty()) "Every source in your library is answering" else "${dead.sumOf { it.titles }} titles from ${dead.size} ${if (dead.size == 1) "source" else "sources"} can be found elsewhere", enabled = dead.isNotEmpty(),
+        ) { scope.launch { go.to(MigrateKey(dead.flatMap { n -> c.db.manga().ofSource(n.source).first().map { it.id } })) } }
+        Line("Find duplicates", 1, 2, R.drawable.ic_content_copy, "The same title saved from more than one source") { go.to(DuplicatesKey) }
         Box(Modifier.height(12.dp))
         val rows = counts.map { n -> n to all.firstOrNull { it.id == n.source } }.sortedByDescending { it.first.titles }
         rows.forEachIndexed { i, (n, info) ->

@@ -1,5 +1,8 @@
 package app.komanoki.ui.library
 
+import androidx.compose.material3.AssistChip
+import androidx.compose.foundation.horizontalScroll
+import app.komanoki.data.ProgressStyle
 import androidx.compose.foundation.lazy.grid.items
 import android.view.View
 import androidx.activity.compose.BackHandler
@@ -138,11 +141,17 @@ data class LibraryUi(val shelves: List<Shelf>, val categories: List<Category>, v
 
 enum class Want { Any, Yes, No }
 
+private fun ProgressStyle.of(i: LibraryItem): String? {
+    if (i.total == 0 || this == ProgressStyle.None) return null
+    val read = (i.total - i.unread).coerceAtLeast(0)
+    return when (this) { ProgressStyle.Read -> "${read * 100 / i.total}%"; ProgressStyle.Left -> "${100 - read * 100 / i.total}% left"; ProgressStyle.ChaptersRead -> "$read read"; else -> if (i.unread == 0) "Done" else "${i.unread} left" }
+}
+
 /** Narrowing the library. Each question can be left open, wanted or unwanted. */
-data class Narrow(val unread: Want = Want.Any, val started: Want = Want.Any, val finished: Want = Want.Any, val saved: Want = Want.Any, val novel: Want = Want.Any, val tracked: Want = Want.Any) {
-    val active get() = listOf(unread, started, finished, saved, novel, tracked).count { it != Want.Any }
+data class Narrow(val unread: Want = Want.Any, val started: Want = Want.Any, val finished: Want = Want.Any, val saved: Want = Want.Any, val novel: Want = Want.Any, val tracked: Want = Want.Any, val scored: Want = Want.Any) {
+    val active get() = listOf(unread, started, finished, saved, novel, tracked, scored).count { it != Want.Any }
     fun fits(i: LibraryItem, isTracked: Boolean) = ok(unread, i.unread > 0) && ok(started, i.manga.lastReadAt > 0) && ok(finished, i.manga.state == Status.Completed) &&
-        ok(saved, i.saved > 0) && ok(novel, i.manga.novel) && ok(tracked, isTracked)
+        ok(saved, i.saved > 0) && ok(novel, i.manga.novel) && ok(tracked, isTracked) && ok(scored, i.manga.myScore > 0)
     private fun ok(w: Want, v: Boolean) = w == Want.Any || (w == Want.Yes) == v
 }
 
@@ -163,6 +172,7 @@ class LibraryViewModel(private val c: Container) : ViewModel() {
             LibrarySort.Title -> kept.sortedBy { it.manga.title.lowercase() }
             LibrarySort.Added -> kept.sortedByDescending { it.manga.addedAt }
             LibrarySort.Chapters -> kept.sortedByDescending { it.total }
+            LibrarySort.Score -> kept.sortedByDescending { it.manga.myScore }
             LibrarySort.Random -> kept.shuffled(kotlin.random.Random(seed))
         }
     }
@@ -328,12 +338,24 @@ private fun ShelfPage(shelf: Shelf, padding: PaddingValues, selected: Set<Long>,
         indicator = { PullToRefreshDefaults.LoadingIndicator(pull, busy, Modifier.align(Alignment.TopCenter).padding(top = padding.calculateTopPadding())) },
     ) {
         TitleGrid(rememberLazyGridState(), PaddingValues(16.dp, padding.calculateTopPadding() + 8.dp, 16.dp, padding.calculateBottomPadding() + 96.dp)) {
+            item(span = { GridItemSpan(maxLineSpan) }, key = "quick") {
+                val n by vm.narrow.collectAsStateWithLifecycle()
+                fun flip(w: Want) = if (w == Want.Yes) Want.Any else Want.Yes
+                Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                    FilterChip(n.unread == Want.Yes, { vm.narrow.value = n.copy(unread = flip(n.unread)) }, { Text("Unread") })
+                    FilterChip(n.started == Want.Yes, { vm.narrow.value = n.copy(started = flip(n.started)) }, { Text("Started") })
+                    FilterChip(n.saved == Want.Yes, { vm.narrow.value = n.copy(saved = flip(n.saved)) }, { Text("On this device") })
+                    FilterChip(n.finished == Want.Yes, { vm.narrow.value = n.copy(finished = flip(n.finished)) }, { Text("Completed") })
+                    if (n.active > 0) AssistChip({ vm.narrow.value = Narrow() }, { Text("Clear") }, leadingIcon = { Symbol(R.drawable.ic_close, modifier = Modifier.size(18.dp)) })
+                }
+            }
             if (shelf.inner.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }, key = "inner") {
                 ChoiceStrip(listOf<Long?>(null) + shelf.inner.map { it.id }, inner, { inner = it }, { id -> shelf.inner.firstOrNull { it.id == id }?.name ?: "All" })
             }
             items(items, key = { it.manga.id }, contentType = { "tile" }) { item ->
                 val m = item.manga
                 val badge = listOfNotNull(
+                    s.progress.of(item),
                     if (m.newChapters > 0) "${m.newChapters} new" else if (s.badgeUnread && item.unread > 0) (if (item.unread > 999) "999+" else "${item.unread}") else null,
                     if (s.badgeSaved && item.saved > 0) "↓${item.saved}" else null,
                 ).joinToString(" ").ifEmpty { null }
@@ -364,6 +386,7 @@ private fun ViewSheet(vm: LibraryViewModel, narrow: Narrow, close: () -> Unit) {
                 chip("Completed", narrow.finished) { vm.narrow.value = narrow.copy(finished = it) }
                 chip("Saved", narrow.saved) { vm.narrow.value = narrow.copy(saved = it) }
                 chip("Novels", narrow.novel) { vm.narrow.value = narrow.copy(novel = it) }
+                chip("Scored", narrow.scored) { vm.narrow.value = narrow.copy(scored = it) }
                 chip("Tracked", narrow.tracked) { vm.narrow.value = narrow.copy(tracked = it) }
             }
             SectionTitle("Sort by")
@@ -376,6 +399,8 @@ private fun ViewSheet(vm: LibraryViewModel, narrow: Narrow, close: () -> Unit) {
                 Text(if (s.columns == 0) "Tiles per row: as many as fit" else "Tiles per row: ${s.columns}", Modifier.padding(start = 8.dp, top = 16.dp))
                 Slider(s.columns.toFloat(), { v -> c.settings.update { copy(columns = v.roundToInt()) } }, Modifier.semantics { contentDescription = "Tiles per row" }, valueRange = 0f..8f, steps = 7)
             }
+            SectionTitle("Progress on the covers")
+            ChoiceStrip(ProgressStyle.entries, s.progress, { c.settings.update { copy(progress = it) } }, { it.label })
             SectionTitle("On the covers")
             Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
                 SwitchLine("Unread chapters", s.badgeUnread, 0, 4) { c.settings.update { copy(badgeUnread = it) } }
