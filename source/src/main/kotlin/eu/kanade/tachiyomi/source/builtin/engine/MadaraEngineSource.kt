@@ -1,5 +1,8 @@
 package eu.kanade.tachiyomi.source.builtin.engine
 
+import eu.kanade.tachiyomi.source.builtin.GenreSource
+import eu.kanade.tachiyomi.source.builtin.genreKeys
+import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.POST
 import eu.kanade.tachiyomi.source.model.FilterList
@@ -40,7 +43,7 @@ open class MadaraEngineSource(
         baseUrl.contains("novelmic", ignoreCase = true) -> "novel"
         else -> "manga"
     },
-) : ParsedHttpSource() {
+) : ParsedHttpSource(), GenreSource {
 
     override val supportsLatest: Boolean = true
 
@@ -134,6 +137,7 @@ open class MadaraEngineSource(
     // =========================== Search ===========================
 
     override fun searchMangaRequest(page: Int, query: String, filters: FilterList): Request {
+        if (query.isBlank()) filters.genreKeys().firstOrNull()?.let { return GET("$baseUrl/$it/page/$page/?m_orderby=views", headers) }
         val encodedQuery = URLEncoder.encode(query.trim(), "UTF-8")
         return GET("$baseUrl/page/$page/?s=$encodedQuery&post_type=wp-manga&m_orderby=latest", headers)
     }
@@ -143,6 +147,11 @@ open class MadaraEngineSource(
     override fun searchMangaFromElement(element: Element): SManga = popularMangaFromElement(element)
 
     override fun searchMangaNextPageSelector(): String = popularMangaNextPageSelector()
+
+    /** Read from the site's own genre links. Sites without them have no genre filter. */
+    override suspend fun genres(): List<GenreSource.Tag> = client.newCall(GET(baseUrl, headers)).awaitSuccess().asJsoup().select("a[href*=-genre/]")
+        .map { GenreSource.Tag(it.ownText().trim(), it.attr("abs:href").removePrefix(baseUrl).trim('/')) }
+        .filter { it.name.isNotEmpty() && "-genre/" in it.key }.distinctBy { it.key }
 
     // =========================== Details ===========================
 

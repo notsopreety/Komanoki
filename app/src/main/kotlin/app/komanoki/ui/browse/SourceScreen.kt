@@ -7,6 +7,7 @@ import androidx.compose.material3.InputChip
 import androidx.compose.foundation.lazy.LazyRow
 import app.komanoki.ui.theme.LocalSettings
 import app.komanoki.ui.components.Ask
+import app.komanoki.source.genreQuery
 import app.komanoki.source.query
 import app.komanoki.source.save
 import app.komanoki.data.SavedSearch
@@ -123,7 +124,7 @@ data class SourceUi(
     val adjustable: Boolean = false,
 )
 
-class SourceViewModel(private val c: Container, private val id: Long, text: String) : ViewModel() {
+class SourceViewModel(private val c: Container, private val id: Long, text: String, genre: String) : ViewModel() {
     val ui = MutableStateFlow(SourceUi(query = Query(text = text)))
     private var page = 0
     private var job: Job? = null
@@ -132,12 +133,17 @@ class SourceViewModel(private val c: Container, private val id: Long, text: Stri
         viewModelScope.launch {
             val info = withContext(Dispatchers.Default) { c.catalogs.info(id) }
             ui.update { it.copy(info = info) }
+            if (genre.isNotEmpty()) {
+                val query = withContext(Dispatchers.IO) { runCatching { c.library.source(id).genreQuery(genre) }.getOrNull() }
+                // The sheet must show the very filters the query ticked.
+                if (query != null) ui.update { it.copy(query = query, filters = it.filters.copy(native = query.native)) }
+            }
             reload()
             val adjustable = withContext(Dispatchers.IO) { runCatching { c.library.source(id).configurable != null }.getOrDefault(false) }
             ui.update { it.copy(adjustable = adjustable) }
             // Filters are optional: a source that cannot list them still browses fine.
             val filters = withContext(Dispatchers.IO) { runCatching { c.library.source(id).filters() }.getOrNull() } ?: return@launch
-            ui.update { it.copy(filters = filters) }
+            ui.update { it.copy(filters = if (it.query.native != null) filters.copy(native = it.query.native) else filters) }
             val sort = ui.value.query.sort
             if (filters.sorts.isNotEmpty() && sort !in filters.sorts) apply(ui.value.query.copy(sort = filters.sorts.first()))
         }
@@ -194,9 +200,9 @@ class SourceViewModel(private val c: Container, private val id: Long, text: Stri
 }
 
 @Composable
-fun SourceScreen(id: Long, text: String, go: Go) {
+fun SourceScreen(id: Long, text: String, genre: String, go: Go) {
     val c = LocalContainer.current
-    val vm = viewModel(key = "source-$id") { SourceViewModel(c, id, text) }
+    val vm = viewModel(key = "source-$id") { SourceViewModel(c, id, text, genre) }
     val ui by vm.ui.collectAsStateWithLifecycle()
     val grid = rememberLazyGridState()
     val scope = rememberCoroutineScope()

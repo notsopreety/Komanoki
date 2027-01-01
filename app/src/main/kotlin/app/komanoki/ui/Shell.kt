@@ -1,6 +1,8 @@
 package app.komanoki.ui
 
 import androidx.compose.ui.platform.LocalConfiguration
+import app.komanoki.ui.genre.GenreScreen
+import app.komanoki.ui.genre.GenresScreen
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import android.app.Activity
 import androidx.activity.compose.LocalActivity
@@ -130,7 +132,11 @@ import uy.kohesive.injekt.api.get
 @Serializable data object TrackersKey : NavKey
 @Serializable data object DuplicatesKey : NavKey
 @Serializable data class SettingsPageKey(val page: String) : NavKey
-@Serializable data class SourceKey(val id: Long, val query: String = "") : NavKey
+@Serializable data class SourceKey(val id: Long, val query: String = "", val genre: String = "") : NavKey
+/** [source] and [manga] say where the genre was tapped; 0 looks in every source. */
+@Serializable data class GenreKey(val name: String, val source: Long = 0, val manga: Long = 0) : NavKey
+@Serializable data object GenresKey : NavKey
+@Serializable data class ArticleKey(val url: String) : NavKey
 @Serializable data class SourceSettingsKey(val id: Long) : NavKey
 @Serializable data class ExtensionKey(val pkg: String) : NavKey
 @Serializable data class MigrateKey(val ids: List<Long>) : NavKey
@@ -367,8 +373,10 @@ private fun tabEntries(tab: Tab, stack: NavBackStack<NavKey>, go: Go): List<NavE
             entry<ActivityKey>(metadata = list) { Scoped { ActivityScreen(go) } }
             entry<BrowseKey>(metadata = list) { Scoped { BrowseScreen(go) } }
             entry<YouKey> { Scoped { YouScreen(go) } }
-            entry<SourceKey>(metadata = list) { key -> Scoped { SourceScreen(key.id, key.query, go) } }
+            entry<SourceKey>(metadata = list) { key -> Scoped { SourceScreen(key.id, key.query, key.genre, go) } }
             entry<SearchKey>(metadata = list) { key -> Scoped { SearchScreen(key.query, go) } }
+            entry<GenreKey>(metadata = list) { key -> Scoped { GenreScreen(key, go) } }
+            entry<GenresKey>(metadata = list) { Scoped { GenresScreen(go) } }
             entry<DownloadsKey>(metadata = list) { Scoped { DownloadsScreen(go) } }
             entry<SourcesKey> { SourcesScreen(go) }
             entry<StatsKey> { StatsScreen(go.back) }

@@ -75,6 +75,7 @@ class Library(private val db: Db, private val catalogs: Catalogs, private val fi
                 author = pick("author", d.author, current.author),
                 description = pick("description", d.description, current.description),
                 genre = pick("genre", d.genre, current.genre),
+                genreKeys = d.genreKeys ?: current.genreKeys,
                 status = if (d.state != Status.Unknown && "status" !in locked) d.status else current.status,
                 nextAt = predict(list),
                 rating = d.rating ?: current.rating,

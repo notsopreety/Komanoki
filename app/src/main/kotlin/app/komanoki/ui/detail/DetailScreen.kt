@@ -124,6 +124,7 @@ import app.komanoki.source.Status
 import app.komanoki.ui.CategoriesKey
 import app.komanoki.ui.Go
 import app.komanoki.ui.MigrateKey
+import app.komanoki.ui.GenreKey
 import app.komanoki.ui.SearchKey
 import app.komanoki.ui.WebKey
 import app.komanoki.ui.browse.Pick
@@ -362,7 +363,7 @@ fun DetailScreen(id: Long, sharedKey: String, go: Go) {
 
     CoverTheme(ui?.manga?.seed) {
         val list = rememberLazyListState()
-        val scrolled by remember { derivedStateOf { list.firstVisibleItemIndex > 0 } }
+        val scrolled by remember { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 120 } }
         val state = ui
         var newestFirst by rememberSaveable { mutableStateOf(true) }
         var filter by rememberSaveable { mutableStateOf(ChapterFilter.All) }
@@ -458,7 +459,7 @@ fun DetailScreen(id: Long, sharedKey: String, go: Go) {
                             track = { sheet = Sheet.Track }, web = { scope.launch { vm.webUrl(state.manga)?.let { go.to(WebKey(it, state.manga.source)) } } }, notes = { sheet = Sheet.Notes },
                         )
                     }
-                    item(key = "about", contentType = "about") { About(state.manga) { go.to(SearchKey(it)) } }
+                    item(key = "about", contentType = "about") { About(state.manga) { go.to(GenreKey(it, state.manga.source, state.manga.id)) } }
                     if (!state.manga.notes.isNullOrBlank()) item(key = "notes") {
                         Surface({ sheet = Sheet.Notes }, Modifier.fillMaxWidth().padding(top = 12.dp), shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.tertiaryContainer) {
                             Markdown(state.manga.notes, Modifier.padding(20.dp, 14.dp))
@@ -466,7 +467,7 @@ fun DetailScreen(id: Long, sharedKey: String, go: Go) {
                     }
                     item(key = "sections", contentType = "sections") { Choice(Section.entries, section, { section = it }, { it.label }, Modifier.padding(top = 20.dp, bottom = 4.dp)) }
                     if (section == Section.Details) {
-                        details(state.manga, insight) { go.to(SearchKey(it)) }
+                        details(state.manga, insight, { go.to(GenreKey(it)) }) { go.to(SearchKey(it)) }
                         return@LazyColumn
                     }
                     if (section == Section.Similar) {

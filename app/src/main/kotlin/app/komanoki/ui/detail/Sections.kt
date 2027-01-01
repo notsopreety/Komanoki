@@ -53,7 +53,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 /** The facts behind a title: from its source, and from AniList when it knows the title. */
-fun LazyListScope.details(manga: Manga, insight: Insight?, search: (String) -> Unit) {
+fun LazyListScope.details(manga: Manga, insight: Insight?, genre: (String) -> Unit, search: (String) -> Unit) {
     val facts = buildList {
         insight?.format?.let { add("Format" to it) }
         insight?.origin?.let { add("Origin" to it) }
@@ -100,7 +100,7 @@ fun LazyListScope.details(manga: Manga, insight: Insight?, search: (String) -> U
             Column {
                 SectionTitle("Themes")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    insight.tags.forEach { SuggestionChip({ search(it) }, { Text(it) }) }
+                    insight.tags.forEach { SuggestionChip({ genre(it) }, { Text(it) }) }
                 }
             }
         }

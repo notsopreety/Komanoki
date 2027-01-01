@@ -1,5 +1,8 @@
 package eu.kanade.tachiyomi.source.builtin.engine
 
+import eu.kanade.tachiyomi.source.builtin.GenreSource
+import eu.kanade.tachiyomi.source.builtin.genreKeys
+import eu.kanade.tachiyomi.network.awaitSuccess
 import android.util.Base64
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.source.model.FilterList
@@ -34,7 +37,7 @@ open class MangaThemesiaEngineSource(
     override val baseUrl: String,
     override val lang: String = "en",
     val mangaUrlDirectory: String = "/manga",
-) : ParsedHttpSource() {
+) : ParsedHttpSource(), GenreSource {
 
     override val supportsLatest: Boolean = true
 
@@ -113,10 +116,16 @@ open class MangaThemesiaEngineSource(
 
     override fun searchMangaRequest(page: Int, query: String, filters: FilterList): Request {
         val encodedQuery = URLEncoder.encode(query, "UTF-8")
+        val keys = filters.genreKeys()
+        val genres = when {
+            keys.isEmpty() -> ""
+            baseUrl.contains("comicasura", ignoreCase = true) -> "&genres=${keys.joinToString(",")}"
+            else -> keys.joinToString("") { "&genre[]=$it" } + "&order=popular"
+        }
         return if (baseUrl.contains("comicasura", ignoreCase = true)) {
-            GET("$baseUrl/advanced-search?name=$encodedQuery&page=$page", headers)
+            GET("$baseUrl/advanced-search?name=$encodedQuery$genres&page=$page", headers)
         } else {
-            GET("$baseUrl$mangaUrlDirectory?page=$page&title=$encodedQuery", headers)
+            GET("$baseUrl$mangaUrlDirectory?page=$page&title=$encodedQuery$genres", headers)
         }
     }
 
@@ -125,6 +134,15 @@ open class MangaThemesiaEngineSource(
     override fun searchMangaFromElement(element: Element): SManga = popularMangaFromElement(element)
 
     override fun searchMangaNextPageSelector(): String? = popularMangaNextPageSelector()
+
+    override suspend fun genres(): List<GenreSource.Tag> {
+        val path = if (baseUrl.contains("comicasura", ignoreCase = true)) "/advanced-search" else mangaUrlDirectory
+        val page = client.newCall(GET(baseUrl + path, headers)).awaitSuccess().asJsoup()
+        return page.select("input[name='genre[]'], input[name='genres[]']").map { box ->
+            val label = page.selectFirst("label[for=${box.id()}]")?.takeIf { box.id().isNotEmpty() } ?: box.nextElementSibling() ?: box.parent()
+            GenreSource.Tag(label?.text()?.trim().orEmpty(), box.attr("value"))
+        }.filter { it.name.isNotEmpty() && it.key.isNotEmpty() }.distinctBy { it.key }
+    }
 
     // =========================== Details ===========================
 

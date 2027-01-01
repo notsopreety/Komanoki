@@ -1,5 +1,8 @@
 package eu.kanade.tachiyomi.source.builtin.comick
 
+import eu.kanade.tachiyomi.source.builtin.GenreSource
+import eu.kanade.tachiyomi.source.builtin.genreKeys
+import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.MangasPage
@@ -29,7 +32,7 @@ class ComickSource(
     override val id: Long = 80010014L,
     override val baseUrl: String = "https://comick.art",
     override val lang: String = "en",
-) : HttpSource() {
+) : HttpSource(), GenreSource {
 
     override val name: String = "ComicK"
     override val supportsLatest: Boolean = true
@@ -117,6 +120,11 @@ class ComickSource(
 
     override fun searchMangaRequest(page: Int, query: String, filters: FilterList): Request {
         val cleanQuery = query.trim()
+        val genres = filters.genreKeys()
+        if (genres.isNotEmpty()) {
+            val text = if (cleanQuery.isEmpty()) "" else "&q=" + URLEncoder.encode(cleanQuery, "UTF-8")
+            return GET("$baseUrl/api/search?genres=${genres.joinToString(",")}$text&type=comic&order_by=user_follow_count&page=$page", headers)
+        }
         if (cleanQuery.isBlank()) {
             return popularMangaRequest(page)
         }
@@ -125,6 +133,11 @@ class ComickSource(
     }
 
     override fun searchMangaParse(response: Response): MangasPage = popularMangaParse(response)
+
+    override suspend fun genres(): List<GenreSource.Tag> {
+        val data = client.newCall(GET("$baseUrl/api/metadata", headers)).awaitSuccess().use { JSONObject(it.body.string()).getJSONArray("genres") }
+        return (0 until data.length()).map { data.getJSONObject(it) }.map { GenreSource.Tag(it.getString("name"), it.getString("slug")) }
+    }
 
     // =========================== Details ===========================
 

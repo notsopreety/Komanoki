@@ -1,5 +1,8 @@
 package eu.kanade.tachiyomi.source.builtin.weebcentral
 
+import eu.kanade.tachiyomi.source.builtin.GenreSource
+import eu.kanade.tachiyomi.source.builtin.genreKeys
+import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.MangasPage
@@ -28,7 +31,7 @@ import java.time.Instant
 class WeebCentralSource(
     override val id: Long = 80010005L,
     override val lang: String = "en",
-) : ParsedHttpSource() {
+) : ParsedHttpSource(), GenreSource {
 
     override val name: String = "WeebCentral"
     override val baseUrl: String = "https://weebcentral.com"
@@ -102,7 +105,9 @@ class WeebCentralSource(
         val offset = (page - 1) * FETCH_LIMIT
         val cleanQuery = query.replace(Regex("[!#:(),-]"), " ").trim()
         val encodedQuery = URLEncoder.encode(cleanQuery, "UTF-8")
-        return GET("$baseUrl/search/data?text=$encodedQuery&limit=$FETCH_LIMIT&offset=$offset&display_mode=Full%20Display", headers)
+        val tags = filters.genreKeys().joinToString("") { "&included_tag=" + URLEncoder.encode(it, "UTF-8") }
+            .let { if (cleanQuery.isEmpty()) "$it&sort=Popularity&order=Descending" else it }
+        return GET("$baseUrl/search/data?text=$encodedQuery$tags&limit=$FETCH_LIMIT&offset=$offset&display_mode=Full%20Display", headers)
     }
 
     override fun searchMangaSelector(): String = popularMangaSelector()
@@ -110,6 +115,9 @@ class WeebCentralSource(
     override fun searchMangaFromElement(element: Element): SManga = popularMangaFromElement(element)
 
     override fun searchMangaNextPageSelector(): String? = popularMangaNextPageSelector()
+
+    override suspend fun genres(): List<GenreSource.Tag> = client.newCall(GET("$baseUrl/search", headers)).awaitSuccess().asJsoup()
+        .select("input[type=hidden][id^=tag-][id$=-value]").map { it.attr("value") }.filter { it.isNotBlank() }.distinct().map { GenreSource.Tag(it, it) }
 
     // =========================== Details ===========================
 

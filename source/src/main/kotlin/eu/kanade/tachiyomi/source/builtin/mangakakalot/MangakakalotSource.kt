@@ -1,5 +1,8 @@
 package eu.kanade.tachiyomi.source.builtin.mangakakalot
 
+import eu.kanade.tachiyomi.source.builtin.GenreSource
+import eu.kanade.tachiyomi.source.builtin.genreKeys
+import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.MangasPage
@@ -29,7 +32,7 @@ class MangakakalotSource(
     override val id: Long = 80010002L,
     override val baseUrl: String = "https://www.mangakakalove.com",
     override val lang: String = "en",
-) : ParsedHttpSource() {
+) : ParsedHttpSource(), GenreSource {
 
     override val name: String = "Mangakakalot"
     override val supportsLatest: Boolean = true
@@ -103,6 +106,8 @@ class MangakakalotSource(
     // =========================== Search ===========================
 
     override fun searchMangaRequest(page: Int, query: String, filters: FilterList): Request {
+        // The site lists one genre at a time.
+        if (query.isBlank()) filters.genreKeys().firstOrNull()?.let { return GET("$baseUrl/genre/$it?type=topview&page=$page", headers) }
         val normalizedQuery = query.trim()
             .lowercase(Locale.ENGLISH)
             .replace("[^a-z0-9\\s-]".toRegex(), "")
@@ -117,6 +122,10 @@ class MangakakalotSource(
     override fun searchMangaFromElement(element: Element): SManga = popularMangaFromElement(element)
 
     override fun searchMangaNextPageSelector(): String? = popularMangaNextPageSelector()
+
+    override suspend fun genres(): List<GenreSource.Tag> = client.newCall(GET(baseUrl, headers)).awaitSuccess().asJsoup().select("a[href*=/genre/]")
+        .map { GenreSource.Tag(it.text().trim(), it.attr("href").substringAfter("/genre/").substringBefore('?').trim('/')) }
+        .filter { it.key.isNotEmpty() && it.key != "all" && it.name.isNotEmpty() }.distinctBy { it.key }
 
     // =========================== Details ===========================
 

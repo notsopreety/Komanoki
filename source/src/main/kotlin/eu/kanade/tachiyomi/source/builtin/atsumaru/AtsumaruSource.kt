@@ -1,5 +1,8 @@
 package eu.kanade.tachiyomi.source.builtin.atsumaru
 
+import eu.kanade.tachiyomi.source.builtin.GenreSource
+import eu.kanade.tachiyomi.source.builtin.genreKeys
+import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.MangasPage
@@ -27,7 +30,7 @@ import java.time.Instant
 class AtsumaruSource(
     override val id: Long = 80010009L,
     override val lang: String = "en",
-) : HttpSource() {
+) : HttpSource(), GenreSource {
 
     override val name: String = "Atsumaru"
     override val baseUrl: String = "https://atsu.moe"
@@ -90,10 +93,16 @@ class AtsumaruSource(
     override fun searchMangaRequest(page: Int, query: String, filters: FilterList): Request {
         val cleanQuery = if (query.isBlank()) "*" else query.trim()
         val encodedQuery = URLEncoder.encode(cleanQuery, "UTF-8")
+        val genres = filters.genreKeys().joinToString("") { "%20%26%26%20genreIds:=$it" } + if (query.isBlank()) "&sort_by=views:desc" else ""
         val url = "$baseUrl/collections/manga/documents/search?q=$encodedQuery&page=$page&per_page=$BROWSE_LIMIT" +
-            "&filter_by=hidden:!=true%20%26%26%20medium:!=[%60Novel%60]%20%26%26%20views:>0" +
+            "&filter_by=hidden:!=true%20%26%26%20medium:!=[%60Novel%60]%20%26%26%20views:>0$genres" +
             "&query_by=title,englishTitle,otherNames,authors&query_by_weights=4,3,2,1&num_typos=4,3,2,1"
         return GET(url, headers)
+    }
+
+    override suspend fun genres(): List<GenreSource.Tag> {
+        val data = client.newCall(GET("$baseUrl/api/explore/availableFilters", headers)).awaitSuccess().use { JSONObject(it.body.string()).getJSONArray("genres") }
+        return (0 until data.length()).map { data.getJSONObject(it) }.map { GenreSource.Tag(it.getString("name"), it.getString("id")) }
     }
 
     override fun searchMangaParse(response: Response): MangasPage {

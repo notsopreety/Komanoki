@@ -75,6 +75,10 @@ data class Manga(
     @ColumnInfo(defaultValue = "0") val nextAt: Long = 0,
     /** Scanlators whose chapters stay hidden, one per line. */
     val hiddenGroups: String? = null,
+    /** The source's own names for the genres: one "key, tab, title" per line. */
+    val genreKeys: String? = null,
+    /** The user's own score, 1 to 10. 0 is none. */
+    @ColumnInfo(defaultValue = "0") val myScore: Int = 0,
 ) {
     val state: Status get() = Status.entries.getOrElse(status) { Status.Unknown }
 
@@ -175,6 +179,39 @@ data class Quote(
     val at: Long,
 )
 
+/** One page the user wants to find again. */
+@Entity(
+    tableName = "page_mark", indices = [Index("chapterId", "page", unique = true), Index("mangaId")],
+    foreignKeys = [
+        ForeignKey(Manga::class, ["id"], ["mangaId"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(Chapter::class, ["id"], ["chapterId"], onDelete = ForeignKey.CASCADE),
+    ],
+)
+data class PageMark(@PrimaryKey(autoGenerate = true) val id: Long = 0, val mangaId: Long, val chapterId: Long, val page: Int, val at: Long)
+
+/** One sitting with one title. */
+@Entity(tableName = "session", indices = [Index("startedAt"), Index("mangaId")])
+data class Session(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0, val mangaId: Long, val startedAt: Long, val seconds: Int, val pages: Int,
+    /** Read as one long strip. */
+    val strip: Boolean,
+)
+
+/** A suggestion the user does not want to see again. */
+@Entity(tableName = "dismissed")
+data class Dismissed(@PrimaryKey val name: String, val title: String, val genres: String, val at: Long)
+
+/** How well a source has been answering on this device. Old answers fade. */
+@Entity(tableName = "health")
+data class Health(@PrimaryKey val source: Long, val good: Float, val bad: Float, val millis: Int, val at: Long) {
+    /** 0 to 1, or null while there is too little to go by. */
+    val score: Float? get() = if (good + bad < 3f) null else good / (good + bad)
+}
+
+/** A picture that is skipped wherever it turns up in a source, such as a credits page. [print] is its fingerprint. */
+@Entity(tableName = "hidden_page", primaryKeys = ["source", "print"])
+data class HiddenPage(val source: Long, val print: Long, val at: Long)
+
 data class CategoryCount(@Embedded val category: Category, val titles: Int)
 data class UpdateItem(@Embedded val chapter: Chapter, @Embedded(prefix = "m_") val manga: Manga)
 data class SourceCount(val source: Long, val titles: Int)
@@ -228,7 +265,7 @@ data class ReadingItem(
     val progress: Float get() = if (pageCount > 0) ((lastPage + 1f) / pageCount).coerceIn(0f, 1f) else 0f
 }
 
-private const val MANGA_COLUMNS = "m.id AS m_id, m.source AS m_source, m.url AS m_url, m.title AS m_title, m.cover AS m_cover, m.author AS m_author, m.description AS m_description, m.genre AS m_genre, m.status AS m_status, m.rating AS m_rating, m.inLibrary AS m_inLibrary, m.addedAt AS m_addedAt, m.lastReadAt AS m_lastReadAt, m.fetchedAt AS m_fetchedAt, m.seenAt AS m_seenAt, m.readerMode AS m_readerMode, m.seed AS m_seed, m.publicUrl AS m_publicUrl, m.altTitles AS m_altTitles, m.adult AS m_adult, m.remoteId AS m_remoteId, m.branch AS m_branch, m.newChapters AS m_newChapters, m.novel AS m_novel, m.notes AS m_notes, m.locked AS m_locked, m.favourite AS m_favourite, m.nextAt AS m_nextAt, m.hiddenGroups AS m_hiddenGroups"
+private const val MANGA_COLUMNS = "m.id AS m_id, m.source AS m_source, m.url AS m_url, m.title AS m_title, m.cover AS m_cover, m.author AS m_author, m.description AS m_description, m.genre AS m_genre, m.status AS m_status, m.rating AS m_rating, m.inLibrary AS m_inLibrary, m.addedAt AS m_addedAt, m.lastReadAt AS m_lastReadAt, m.fetchedAt AS m_fetchedAt, m.seenAt AS m_seenAt, m.readerMode AS m_readerMode, m.seed AS m_seed, m.publicUrl AS m_publicUrl, m.altTitles AS m_altTitles, m.adult AS m_adult, m.remoteId AS m_remoteId, m.branch AS m_branch, m.newChapters AS m_newChapters, m.novel AS m_novel, m.notes AS m_notes, m.locked AS m_locked, m.favourite AS m_favourite, m.nextAt AS m_nextAt, m.hiddenGroups AS m_hiddenGroups, m.genreKeys AS m_genreKeys, m.myScore AS m_myScore"
 
 @Dao
 interface MangaDao {
@@ -505,9 +542,10 @@ class From1 : AutoMigrationSpec {
 
 @Database(
     entities = [Manga::class, Chapter::class, Download::class, InsightRow::class, ReadingDay::class,
-        Category::class, MangaCategory::class, Track::class, Quote::class],
-    version = 3,
-    autoMigrations = [AutoMigration(1, 2, From1::class), AutoMigration(2, 3)],
+        Category::class, MangaCategory::class, Track::class, Quote::class,
+        PageMark::class, Session::class, Dismissed::class, Health::class, HiddenPage::class],
+    version = 4,
+    autoMigrations = [AutoMigration(1, 2, From1::class), AutoMigration(2, 3), AutoMigration(3, 4)],
 )
 abstract class Db : RoomDatabase() {
     abstract fun manga(): MangaDao
@@ -517,6 +555,9 @@ abstract class Db : RoomDatabase() {
     abstract fun categories(): CategoryDao
     abstract fun tracks(): TrackDao
     abstract fun quotes(): QuoteDao
+    abstract fun marks(): MarkDao
+    abstract fun taste(): TasteDao
+    abstract fun health(): HealthDao
 }
 
 @Dao
@@ -592,4 +633,91 @@ interface QuoteDao {
 
     @Query("DELETE FROM quote WHERE id = :id")
     suspend fun delete(id: Long)
+}
+
+data class MarkItem(@Embedded val mark: PageMark, val chapterName: String, val pageCount: Int, @Embedded(prefix = "m_") val manga: Manga)
+
+@Dao
+interface MarkDao {
+    @Query("SELECT p.*, c.name AS chapterName, c.pageCount AS pageCount, $MANGA_COLUMNS FROM page_mark p JOIN chapter c ON c.id = p.chapterId JOIN manga m ON m.id = p.mangaId ORDER BY p.at DESC")
+    fun all(): Flow<List<MarkItem>>
+
+    @Query("SELECT p.*, c.name AS chapterName, c.pageCount AS pageCount, $MANGA_COLUMNS FROM page_mark p JOIN chapter c ON c.id = p.chapterId JOIN manga m ON m.id = p.mangaId WHERE p.mangaId = :mangaId ORDER BY c.position DESC, p.page")
+    fun of(mangaId: Long): Flow<List<MarkItem>>
+
+    @Query("SELECT page FROM page_mark WHERE chapterId = :chapterId")
+    fun pages(chapterId: Long): Flow<List<Int>>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun add(mark: PageMark)
+
+    @Query("DELETE FROM page_mark WHERE chapterId = :chapterId AND page = :page")
+    suspend fun remove(chapterId: Long, page: Int)
+
+    @Query("SELECT * FROM hidden_page WHERE source = :source")
+    fun hidden(source: Long): Flow<List<HiddenPage>>
+
+    @Query("SELECT COUNT(*) FROM hidden_page")
+    fun hiddenCount(): Flow<Int>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun hide(page: HiddenPage)
+
+    @Query("DELETE FROM hidden_page WHERE source = :source")
+    suspend fun unhide(source: Long)
+
+    @Query("DELETE FROM hidden_page")
+    suspend fun unhideAll()
+}
+
+@Dao
+interface TasteDao {
+    @Insert
+    suspend fun add(session: Session)
+
+    @Query("SELECT * FROM session WHERE startedAt >= :from AND startedAt < :until ORDER BY startedAt")
+    suspend fun sessions(from: Long, until: Long): List<Session>
+
+    @Query("SELECT MIN(startedAt) FROM session")
+    suspend fun first(): Long?
+
+    @Query("SELECT COALESCE(SUM(seconds), 0) FROM session WHERE mangaId = :mangaId")
+    fun seconds(mangaId: Long): Flow<Int>
+
+    /** Seconds a page has taken lately, over enough pages to mean something. */
+    @Query("SELECT CASE WHEN SUM(pages) >= 20 THEN CAST(SUM(seconds) AS REAL) / SUM(pages) END FROM (SELECT seconds, pages FROM session WHERE pages > 0 ORDER BY startedAt DESC LIMIT 60)")
+    fun pace(): Flow<Float?>
+
+    @Query("SELECT * FROM dismissed ORDER BY at DESC")
+    fun dismissed(): Flow<List<Dismissed>>
+
+    @Upsert
+    suspend fun dismiss(item: Dismissed)
+
+    @Query("DELETE FROM dismissed WHERE name = :name")
+    suspend fun forgive(name: String)
+
+    @Query("UPDATE manga SET myScore = :score WHERE id = :id")
+    suspend fun score(id: Long, score: Int)
+}
+
+@Dao
+interface HealthDao {
+    @Query("SELECT * FROM health")
+    fun all(): Flow<List<Health>>
+
+    @Query("SELECT * FROM health WHERE source = :source")
+    suspend fun get(source: Long): Health?
+
+    @Upsert
+    suspend fun put(row: Health)
+
+    @Transaction
+    suspend fun report(source: Long, ok: Boolean, millis: Int) {
+        val old = get(source) ?: Health(source, 0f, 0f, millis, 0)
+        put(Health(source, old.good * 0.95f + if (ok) 1 else 0, old.bad * 0.95f + if (ok) 0 else 1, if (ok) (old.millis * 3 + millis) / 4 else old.millis, System.currentTimeMillis()))
+    }
+
+    @Query("DELETE FROM health")
+    suspend fun clear()
 }

@@ -98,6 +98,7 @@ class ParserCatalog(override val info: SourceInfo, private val context: ParserCo
         author = m.authors.joinToString(", ").ifEmpty { null },
         description = m.description?.let { HtmlCompat.fromHtml(it, HtmlCompat.FROM_HTML_MODE_COMPACT).toString().trim() },
         genre = m.tags.joinToString(";") { it.title }.ifEmpty { null },
+        genreKeys = m.tags.joinToString("\n") { "${it.key}\t${it.title}" }.ifEmpty { null },
         status = when (m.state) {
             MangaState.ONGOING -> Status.Ongoing
             MangaState.FINISHED -> Status.Completed

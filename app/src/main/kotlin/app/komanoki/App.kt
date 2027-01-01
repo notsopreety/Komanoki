@@ -33,6 +33,7 @@ import app.komanoki.net.PageFiles
 import app.komanoki.net.Transport
 import app.komanoki.novel.Narrator
 import app.komanoki.novel.Translation
+import app.komanoki.source.GenreIndex
 import app.komanoki.source.Catalogs
 import app.komanoki.source.LocalCatalog
 import app.komanoki.source.ParserContext
@@ -122,6 +123,7 @@ class Container(private val app: Application) {
     }
 
     val mover by lazy { Mover(this) }
+    val genres by lazy { GenreIndex(searches, catalogs) }
     val searches by lazy { prefs("searches") }
 
     private fun prefs(name: String) = app.applicationContext.getSharedPreferences(name, Context.MODE_PRIVATE)

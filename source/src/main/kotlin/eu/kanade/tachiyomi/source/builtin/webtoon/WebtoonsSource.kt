@@ -1,5 +1,8 @@
 package eu.kanade.tachiyomi.source.builtin.webtoon
 
+import eu.kanade.tachiyomi.source.builtin.GenreSource
+import eu.kanade.tachiyomi.source.builtin.genreKeys
+import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.MangasPage
@@ -38,7 +41,7 @@ class WebtoonsSource(
     override val id: Long = 80010015L,
     override val baseUrl: String = "https://www.webtoons.com",
     override val lang: String = "en",
-) : ParsedHttpSource() {
+) : ParsedHttpSource(), GenreSource {
 
     override val name: String = "Webtoons"
     override val supportsLatest: Boolean = true
@@ -142,6 +145,7 @@ class WebtoonsSource(
     // =========================== Search ===========================
 
     override fun searchMangaRequest(page: Int, query: String, filters: FilterList): Request {
+        if (query.isBlank()) filters.genreKeys().firstOrNull()?.let { return GET("$baseUrl/en/genres/$it?sortOrder=MANA", headers) }
         val encoded = URLEncoder.encode(query.trim(), "UTF-8")
         return GET("$baseUrl/en/search?keyword=$encoded", headers)
     }
@@ -152,6 +156,8 @@ class WebtoonsSource(
     override fun searchMangaFromElement(element: Element): SManga = popularMangaFromElement(element)
 
     override fun searchMangaNextPageSelector(): String? = "a.pagination[aria-current=true] + a"
+
+    override suspend fun genres(): List<GenreSource.Tag> = Genres
 
     // =========================== Details ===========================
 
@@ -317,3 +323,7 @@ class WebtoonsSource(
     override fun imageUrlParse(document: Document): String =
         throw UnsupportedOperationException("Not used with direct Page image URLs")
 }
+
+private val Genres = listOf(
+    "Action" to "action", "Comedy" to "comedy", "Drama" to "drama", "Fantasy" to "fantasy", "Horror" to "horror", "Romance" to "romance", "Sci-Fi" to "sf", "Slice of Life" to "slice_of_life", "Sports" to "sports", "Supernatural" to "supernatural", "Thriller" to "thriller", "Historical" to "historical", "Mystery" to "mystery", "Superhero" to "super_hero", "Heartwarming" to "heartwarming", "Graphic Novel" to "graphic_novel", "Informative" to "tiptoon",
+).map { (name, key) -> GenreSource.Tag(name, key) }

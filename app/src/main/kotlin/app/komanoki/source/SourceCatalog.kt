@@ -12,7 +12,10 @@ import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.Source
+import eu.kanade.tachiyomi.source.builtin.GenreGroup
+import eu.kanade.tachiyomi.source.builtin.GenreSource
 import eu.kanade.tachiyomi.source.model.Filter
+import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
@@ -31,9 +34,18 @@ class SourceCatalog(override val info: SourceInfo, val source: Source) : Catalog
 
     override val configurable: ConfigurableSource? get() = source as? ConfigurableSource
 
+    private var tags: List<GenreSource.Tag>? = null
+
+    /** A fresh set each time: these filters hold their own state. */
+    private suspend fun fresh(): FilterList {
+        val site = source as? GenreSource ?: return source.getFilterList()
+        val list = tags ?: site.genres().also { if (it.isNotEmpty()) tags = it }
+        return if (list.isEmpty()) FilterList() else FilterList(GenreGroup(list))
+    }
+
     override suspend fun filters(): Filters = Filters(
         sorts = if (latest) listOf(Sort.Popular, Sort.Updated) else listOf(Sort.Popular),
-        native = source.getFilterList().takeIf { list -> list.any { it !is Filter.Header && it !is Filter.Separator } },
+        native = fresh().takeIf { list -> list.any { it !is Filter.Header && it !is Filter.Separator } },
     )
 
     override suspend fun list(query: Query, page: Int, seen: Int): Found {

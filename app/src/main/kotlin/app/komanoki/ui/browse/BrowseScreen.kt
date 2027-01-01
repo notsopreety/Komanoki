@@ -62,6 +62,7 @@ import app.komanoki.ui.ExtensionKey
 import app.komanoki.ui.Go
 import app.komanoki.ui.MigrateKey
 import app.komanoki.ui.SearchKey
+import app.komanoki.ui.GenresKey
 import app.komanoki.ui.SourceKey
 import app.komanoki.ui.SourceSettingsKey
 import app.komanoki.ui.SourcesKey
@@ -148,6 +149,7 @@ private fun SourceList(go: Go, say: suspend (String) -> Unit) {
     val list = enabled ?: return Box(Modifier.fillMaxWidth().height(200.dp), Alignment.Center) { LoadingIndicator(Modifier.size(56.dp)) }
     val last = LocalSettings.current.sourceId
     Lines {
+        Line("Browse by genre", 0, 1, R.drawable.ic_label, "Action, romance, isekai and more, from all your sources") { go.to(GenresKey) }
         listOf(false to "Manga", true to "Novels").forEach { (novel, title) ->
             val part = list.filter { it.novel == novel }.sortedBy { it.id != last }
             if (part.isEmpty()) return@forEach

@@ -1,6 +1,21 @@
 package app.komanoki.ui.home
 
 import androidx.core.content.edit
+import android.provider.Settings
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import app.komanoki.data.NewsItem
+import app.komanoki.source.Status
+import app.komanoki.ui.ArticleKey
+import app.komanoki.ui.components.Pill
+import app.komanoki.ui.news.NewsTile
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -296,14 +311,15 @@ fun HomeScreen(go: Go) {
         snapshotFlow { grid.layoutInfo.let { it.totalItemsCount - (it.visibleItemsInfo.lastOrNull()?.index ?: 0) } }
             .distinctUntilChanged().collect { if (it < 9) vm.more() }
     }
-    val hero = rememberPagerState { ui.hero.size }
+    // Endless both ways: far more pages than anyone will turn, starting in the middle.
+    val hero = rememberPagerState(ENDLESS / 2) { if (ui.hero.size > 1) ENDLESS else ui.hero.size }
     val pull = rememberPullToRefreshState()
 
     Page(veil = { grid.firstVisibleItemIndex > 0 }) { padding ->
         Box(Modifier.fillMaxSize()) {
             // The backdrop follows the hero and scrolls away with it.
             Backdrop(
-                ui.hero.getOrNull(hero.settledPage),
+                ui.hero.turning(hero.settledPage),
                 Modifier.fillMaxWidth().height(520.dp).graphicsLayer {
                     val gone = if (grid.firstVisibleItemIndex == 0) grid.firstVisibleItemScrollOffset.toFloat() else size.height
                     translationY = -gone
@@ -345,10 +361,11 @@ fun HomeScreen(go: Go) {
                             }
                         }
                     }
+                    if (!s.homeNovels) wide("news") { NewsRow(go) }
                     wide("feed") {
                         Row(Modifier.padding(top = 16.dp, bottom = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                             Choice(Feed.entries, feed, { vm.feed.value = it }, { it.label }, Modifier.weight(1f).widthIn(max = 420.dp))
-                            FilledTonalIconButton({ go.to(NewsKey) }, IconButtonDefaults.shapes(), Modifier.size(48.dp)) { Symbol(R.drawable.ic_newspaper, "News") }
+                            if (s.homeNovels) FilledTonalIconButton({ go.to(NewsKey) }, IconButtonDefaults.shapes(), Modifier.size(48.dp)) { Symbol(R.drawable.ic_newspaper, "News") }
                         }
                     }
                     items(ui.items, key = { it.id }, contentType = { "tile" }) { manga ->
@@ -420,21 +437,26 @@ private fun UpdateCard(version: String, onClick: () -> Unit) = Surface(
 @Composable
 private fun Hero(items: List<Manga>, pager: PagerState, open: (Manga) -> Unit, save: (Manga) -> Unit) {
     val dragged by pager.interactionSource.collectIsDraggedAsState()
-    var touched by remember { mutableStateOf(false) }
-    if (dragged) touched = true
-    LaunchedEffect(items, touched) {
-        while (!touched && items.size > 1) {
-            delay(6_000)
-            pager.animateScrollToPage((pager.currentPage + 1) % items.size)
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    val motion = MaterialTheme.motionScheme
+    // Turning by itself waits while a finger rests on it, while the page is hidden, and when animations are off.
+    LaunchedEffect(items.size, dragged) {
+        if (dragged || items.size < 2 || Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f) return@LaunchedEffect
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                delay(6_000)
+                pager.animateScrollToPage(pager.currentPage + 1, animationSpec = motion.slowSpatialSpec())
+            }
         }
     }
-    val manga = items.getOrNull(pager.currentPage) ?: return
+    val manga = items.turning(pager.currentPage) ?: return
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         HorizontalPager(
-            pager, contentPadding = PaddingValues(horizontal = 88.dp), pageSpacing = 4.dp, beyondViewportPageCount = 1,
+            pager, contentPadding = PaddingValues(horizontal = 88.dp), pageSpacing = 4.dp, beyondViewportPageCount = 1, key = { it },
             pageSize = PageSize.Fill, modifier = Modifier.fillMaxWidth().height(300.dp),
         ) { i ->
-            val item = items[i]
+            val item = items.turning(i) ?: return@HorizontalPager
             Box(
                 Modifier.fillMaxSize().graphicsLayer {
                     val away = ((pager.currentPage - i) + pager.currentPageOffsetFraction)
@@ -446,16 +468,30 @@ private fun Hero(items: List<Manga>, pager: PagerState, open: (Manga) -> Unit, s
                 }.clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Open") { open(item) }.semantics { contentDescription = item.title },
                 Alignment.Center,
             ) {
-                CoverImage(
-                    item, Modifier.sharedCover(coverKey("hero", item.id)).aspectRatio(0.7f).clip(MaterialTheme.shapes.extraLarge),
-                )
+                // With few titles one of them can be on screen twice, and only one may fly to the next page.
+                val flies = if (i == pager.currentPage) Modifier.sharedCover(coverKey("hero", item.id)) else Modifier
+                Box(flies.aspectRatio(0.7f).clip(MaterialTheme.shapes.extraLarge)) {
+                    CoverImage(
+                        item, Modifier.fillMaxSize().graphicsLayer {
+                            // The picture lags behind its frame, which gives the row some depth.
+                            val away = (pager.currentPage - i) + pager.currentPageOffsetFraction
+                            scaleX = 1.12f
+                            scaleY = 1.12f
+                            translationX = away.coerceIn(-1f, 1f) * size.width * 0.05f
+                        },
+                    )
+                }
             }
         }
         AnimatedContent(manga, label = "title", transitionSpec = { fadeIn() togetherWith fadeOut() }) { m ->
-            Column(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            // A steady height: what follows must not jump as titles change.
+            Column(Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 104.dp), Arrangement.Center, Alignment.CenterHorizontally) {
                 Text(m.title, style = MaterialTheme.typography.headlineSmallEmphasized, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val facts = m.genres.take(3).ifEmpty { listOfNotNull(m.state.takeIf { it != Status.Unknown }?.label) }
+                if (facts.isNotEmpty()) Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(6.dp)) { facts.forEach { Pill(it) } }
             }
         }
+        Dots(items.size, pager)
         Row(Modifier.padding(top = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             Button({ open(manga) }, ButtonDefaults.shapes(), Modifier.heightIn(min = 52.dp).widthIn(min = 180.dp)) {
                 Symbol(R.drawable.ic_auto_stories)
@@ -465,6 +501,44 @@ private fun Hero(items: List<Manga>, pager: PagerState, open: (Manga) -> Unit, s
             FilledTonalIconToggleButton(saved, { if (it) { saved = true; save(manga) } }, IconButtonDefaults.toggleableShapes(), Modifier.size(52.dp)) {
                 Symbol(if (saved) R.drawable.ic_bookmark_fill else R.drawable.ic_bookmark, if (saved) "In your library" else "Save to library")
             }
+        }
+    }
+}
+
+private const val ENDLESS = 100_000
+
+private fun <T> List<T>.turning(page: Int): T? = if (isEmpty()) null else this[page.mod(size)]
+
+/** Where in the round the hero is. The current dot stretches. */
+@Composable
+private fun Dots(count: Int, pager: PagerState) {
+    if (count < 2) return
+    val scheme = MaterialTheme.colorScheme
+    Row(Modifier.padding(top = 12.dp).clearAndSetSemantics {}, Arrangement.spacedBy(6.dp)) {
+        repeat(count) { i ->
+            val on = pager.currentPage.mod(count) == i
+            val width by animateDpAsState(if (on) 22.dp else 7.dp, MaterialTheme.motionScheme.fastSpatialSpec(), label = "dot")
+            Box(Modifier.height(7.dp).width(width.coerceAtLeast(1.dp)).background(if (on) scheme.primary else scheme.outlineVariant, CircleShape))
+        }
+    }
+}
+
+/** The latest headlines, with their pictures. */
+@Composable
+private fun NewsRow(go: Go) {
+    val c = LocalContainer.current
+    val items by produceState(emptyList<NewsItem>()) {
+        value = withContext(Dispatchers.IO) { c.news.cached() }.take(8)
+        runCatching { c.news.load() }.onSuccess { value = it.take(8) }
+    }
+    if (items.isEmpty()) return
+    Column {
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("News", Modifier.weight(1f), style = MaterialTheme.typography.titleLargeEmphasized)
+            TextButton({ go.to(NewsKey) }, ButtonDefaults.shapes()) { Text("All news") }
+        }
+        LazyRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(items, key = { it.url }) { n -> NewsTile(n, Modifier.width(264.dp)) { go.to(ArticleKey(n.url)) } }
         }
     }
 }

@@ -1,5 +1,8 @@
 package eu.kanade.tachiyomi.source.builtin.mangadex
 
+import eu.kanade.tachiyomi.source.builtin.GenreSource
+import eu.kanade.tachiyomi.source.builtin.genreKeys
+import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.MangasPage
@@ -28,7 +31,7 @@ import java.util.TimeZone
 class MangaDexSource(
     override val id: Long = 80010001L,
     override val lang: String = "en",
-) : HttpSource() {
+) : HttpSource(), GenreSource {
 
     override val name: String = "MangaDex"
     override val baseUrl: String = "https://mangadex.org"
@@ -51,7 +54,7 @@ class MangaDexSource(
     override fun popularMangaRequest(page: Int): Request {
         val offset = (page - 1) * 20
         val langParam = if (lang == "all") "" else "&availableTranslatedLanguage[]=$lang"
-        val url = "$apiBase/manga?limit=20&offset=$offset&order[followedCount]=desc&includes[]=cover_art&includes[]=author$contentRatings$langParam"
+        val url = "$apiBase/manga?limit=20&offset=$offset&order[followedCount]=desc&hasUnavailableChapters=0&includes[]=cover_art&includes[]=author$contentRatings$langParam"
         return GET(url, headers)
     }
 
@@ -117,13 +120,20 @@ class MangaDexSource(
 
     override fun searchMangaRequest(page: Int, query: String, filters: FilterList): Request {
         val offset = (page - 1) * 20
-        val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+        val title = if (query.isBlank()) "&order[followedCount]=desc&hasUnavailableChapters=0" else "&title=" + URLEncoder.encode(query.trim(), "UTF-8")
+        val tags = filters.genreKeys().joinToString("") { "&includedTags[]=$it" }
         val langParam = if (lang == "all") "" else "&availableTranslatedLanguage[]=$lang"
-        val url = "$apiBase/manga?limit=20&offset=$offset&title=$encoded&includes[]=cover_art&includes[]=author$contentRatings$langParam"
+        val url = "$apiBase/manga?limit=20&offset=$offset$title$tags&includes[]=cover_art&includes[]=author$contentRatings$langParam"
         return GET(url, headers)
     }
 
     override fun searchMangaParse(response: Response): MangasPage = popularMangaParse(response)
+
+    override suspend fun genres(): List<GenreSource.Tag> {
+        val data = client.newCall(GET("$apiBase/manga/tag", headers)).awaitSuccess().use { JSONObject(it.body.string()).getJSONArray("data") }
+        return (0 until data.length()).map { data.getJSONObject(it) }
+            .map { GenreSource.Tag(it.getJSONObject("attributes").getJSONObject("name").optString("en"), it.getString("id")) }.filter { it.name.isNotEmpty() }.sortedBy { it.name }
+    }
 
     // =========================== Details ===========================
 
