@@ -85,6 +85,21 @@ class DemoTest {
                 c.db.chapters().setDownloaded(chapter.id, true)
             }
         }
+        c.settings.update { copy(welcomed = true, name = "Reader") }
+        val night = titles[5]
+        val novel = c.db.manga().upsertListing(0, listOf(Manga(source = 0, url = "demo:novel", title = "The Clockmaker's Orchard", cover = "demo:5", author = night.author))).single()
+        c.db.manga().update(
+            novel.copy(
+                cover = "demo:5", author = "V. Marlowe", novel = true, inLibrary = true, addedAt = now, lastReadAt = now, fetchedAt = now + TimeUnit.DAYS.toMillis(30),
+                genre = "Fantasy, Mystery", status = Status.Ongoing.ordinal, description = "Every tree in the orchard keeps a different time, and one of them has stopped.",
+            ),
+        )
+        c.db.chapters().sync(novel.id, List(12) { n -> Chapter(mangaId = novel.id, url = "demo:novel/${12 - n}", name = "Chapter ${12 - n}", position = n, number = 12f - n, uploadedAt = now - TimeUnit.DAYS.toMillis(3L * n)) })
+        c.db.chapters().list(novel.id).forEach { chapter ->
+            val dir = c.files.dir(novel.id, chapter.id).apply { mkdirs() }
+            c.files.page(dir, 0).writeText(STORY)
+            c.db.chapters().setDownloaded(chapter.id, true)
+        }
         val similar = titles.drop(3).mapIndexed { i, t -> Suggestion(t.name, "demo:${i + 3}", 78 + i) }
         val insight = Insight(
             url = "", score = 86, readers = 48_200, favourites = 3_910, format = "Manga", started = 2023, origin = "Japan",
@@ -170,5 +185,14 @@ class DemoTest {
     private fun blend(a: Int, b: Int, k: Float): Int {
         fun mix(x: Int, y: Int) = (x + (y - x) * k).toInt()
         return Color.rgb(mix(Color.red(a), Color.red(b)), mix(Color.green(a), Color.green(b)), mix(Color.blue(a), Color.blue(b)))
+    }
+
+    private companion object {
+        const val STORY = "<h2>The Tree That Stopped</h2><p>Every tree in the orchard kept a different time. The pears ran a little fast, the plums a little slow, " +
+            "and the old walnut by the gate was always, stubbornly, <em>right</em>.</p><p>Odile wound them each morning before breakfast. Forty-one keys on one iron ring, " +
+            "and a coat with a pocket deep enough to lose them in.</p><p>\u201cYou are early,\u201d said the walnut.</p><p>\u201cYou are never early,\u201d said Odile, and turned the key. " +
+            "Somewhere inside the bark, small brass teeth took hold of one another and began to walk.</p><hr><p>It was the quince she noticed last. " +
+            "No ticking, no warmth under the hand. Only a ring of leaves on the grass, lying perfectly still while the wind went around them.</p>" +
+            "<p>She knelt and put her ear to the trunk. Far down, where the roots went under the wall, something was counting <strong>backwards</strong>.</p>"
     }
 }

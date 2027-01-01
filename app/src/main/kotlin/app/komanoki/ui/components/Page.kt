@@ -1,5 +1,8 @@
 package app.komanoki.ui.components
 
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsTopHeight
@@ -255,3 +258,9 @@ fun Pill(text: String, icon: Int? = null, color: Color = MaterialTheme.colorSche
         }
     }
 }
+
+/** A one-word label in a fixed space: shrinks at large text sizes instead of losing letters. */
+@Composable
+fun FitLabel(text: String, modifier: Modifier = Modifier, style: TextStyle = MaterialTheme.typography.labelMedium) = Text(
+    text, modifier, style = style, maxLines = 1, softWrap = false, autoSize = TextAutoSize.StepBased(8.sp, style.fontSize, 0.5.sp),
+)

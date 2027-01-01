@@ -40,6 +40,7 @@ import app.komanoki.data.Manga
 import app.komanoki.data.Person
 import app.komanoki.data.Suggestion
 import app.komanoki.source.Status
+import app.komanoki.ui.components.FitLabel
 import app.komanoki.ui.components.Artwork
 import app.komanoki.ui.components.MangaTile
 import app.komanoki.ui.components.Message
@@ -175,7 +176,7 @@ fun Number(value: String, label: String, modifier: Modifier = Modifier) {
     Surface(modifier, shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.secondaryContainer) {
         Column(Modifier.padding(16.dp, 14.dp)) {
             Text(value, style = MaterialTheme.typography.headlineSmallEmphasized, maxLines = 1)
-            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            FitLabel(label, style = MaterialTheme.typography.labelMedium)
         }
     }
 }

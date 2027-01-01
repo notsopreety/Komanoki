@@ -253,36 +253,34 @@ fun Shell(link: MutableStateFlow<Link?>) {
         }
     }
 
-    if (compact) {
-        val dock = stack.size == 1
-        Box(Modifier.fillMaxSize()) {
-            CompositionLocalProvider(LocalDock provides if (dock) 80.dp else 0.dp) { pages() }
-            val motion = MaterialTheme.motionScheme
-            AnimatedVisibility(
-                dock, Modifier.align(Alignment.BottomCenter),
-                enter = slideInVertically(motion.defaultSpatialSpec()) { it } + fadeIn(motion.defaultEffectsSpec()),
-                exit = slideOutVertically(motion.defaultSpatialSpec()) { it } + fadeOut(motion.fastEffectsSpec()),
-            ) { Dock(tab, last != null, ::choose, ::resume) }
-        }
-    } else {
+    // One layout for every size: if the pages sat in two branches, unfolding a phone would build them twice at once.
+    val dock = compact && stack.size == 1
+    val motion = MaterialTheme.motionScheme
+    Box(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxSize()) {
-            AnimatedVisibility(!reading) {
-                WideNavigationRail(
-                    header = {
-                        if (last != null) {
-                            FloatingActionButton(::resume, Modifier.padding(start = 20.dp)) { Symbol(R.drawable.ic_auto_stories, "Continue reading") }
-                        }
-                    },
-                ) {
-                    Tab.entries.forEach { t ->
-                        WideNavigationRailItem(
-                            t == tab, { choose(t) }, railExpanded = false, icon = { Symbol(if (t == tab) t.active else t.icon) }, label = { Text(t.label) },
-                        )
-                    }
-                }
+            AnimatedVisibility(!compact && !reading) { Rail(tab, last != null, ::choose, ::resume) }
+            Box(Modifier.weight(1f)) {
+                CompositionLocalProvider(LocalDock provides if (dock) 80.dp else 0.dp) { pages() }
             }
-            Box(Modifier.weight(1f)) { pages() }
         }
+        AnimatedVisibility(
+            dock, Modifier.align(Alignment.BottomCenter),
+            enter = slideInVertically(motion.defaultSpatialSpec()) { it } + fadeIn(motion.defaultEffectsSpec()),
+            exit = slideOutVertically(motion.defaultSpatialSpec()) { it } + fadeOut(motion.fastEffectsSpec()),
+        ) { Dock(tab, last != null, ::choose, ::resume) }
+    }
+}
+
+@Composable
+private fun Rail(tab: Tab, canResume: Boolean, choose: (Tab) -> Unit, resume: () -> Unit) = WideNavigationRail(
+    header = {
+        if (canResume) FloatingActionButton(resume, Modifier.padding(start = 20.dp)) { Symbol(R.drawable.ic_auto_stories, "Continue reading") }
+    },
+) {
+    Tab.entries.forEach { t ->
+        WideNavigationRailItem(
+            t == tab, { choose(t) }, railExpanded = false, icon = { Symbol(if (t == tab) t.active else t.icon) }, label = { Text(t.label) },
+        )
     }
 }
 
@@ -368,7 +366,7 @@ private fun tabEntries(tab: Tab, stack: NavBackStack<NavKey>, go: Go): List<NavE
             entry<LibraryKey>(metadata = list) { Scoped { LibraryScreen(go) } }
             entry<ActivityKey>(metadata = list) { Scoped { ActivityScreen(go) } }
             entry<BrowseKey>(metadata = list) { Scoped { BrowseScreen(go) } }
-            entry<YouKey>(metadata = list) { Scoped { YouScreen(go) } }
+            entry<YouKey> { Scoped { YouScreen(go) } }
             entry<SourceKey>(metadata = list) { key -> Scoped { SourceScreen(key.id, key.query, go) } }
             entry<SearchKey>(metadata = list) { key -> Scoped { SearchScreen(key.query, go) } }
             entry<DownloadsKey>(metadata = list) { Scoped { DownloadsScreen(go) } }

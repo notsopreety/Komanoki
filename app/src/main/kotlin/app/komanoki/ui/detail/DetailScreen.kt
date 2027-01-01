@@ -1,5 +1,6 @@
 package app.komanoki.ui.detail
 
+import app.komanoki.ui.components.FitLabel
 import app.komanoki.ui.components.Page
 import android.Manifest
 import android.content.Context
@@ -601,7 +602,7 @@ private fun Actions(manga: Manga, tracked: Int, save: (Boolean) -> Unit, track: 
             ) {
                 Column(Modifier.padding(vertical = 12.dp, horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Symbol(icon)
-                    Text(label, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    FitLabel(label, Modifier.padding(top = 4.dp))
                 }
             }
         }
