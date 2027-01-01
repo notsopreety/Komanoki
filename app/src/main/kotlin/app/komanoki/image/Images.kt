@@ -158,6 +158,30 @@ class ImageStore(
         opts.outWidth to opts.outHeight
     }
 
+    /**
+     * A fingerprint that survives rescaling and recompression: where brightness falls from left to right, and in the
+     * lowest byte the shape of the page. Null for pages with too little on them to tell apart.
+     */
+    suspend fun fingerprint(image: PageImage): Long? = withContext(Dispatchers.IO) {
+        page(image).use { held ->
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(held.path, bounds)
+            if (bounds.outWidth <= 0) return@use null
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= 72 && bounds.outHeight / (sample * 2) >= 56) sample *= 2
+            val small = BitmapFactory.decodeFile(held.path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return@use null
+            val tiny = Bitmap.createScaledBitmap(small, 9, 7, true)
+            var print = 0L
+            for (y in 0 until 7) for (x in 0 until 8) {
+                fun light(p: Int) = (p shr 16 and 255) * 3 + (p shr 8 and 255) * 6 + (p and 255)
+                print = print shl 1 or if (light(tiny.getPixel(x, y)) > light(tiny.getPixel(x + 1, y)) + 20) 1 else 0
+            }
+            if (tiny !== small) tiny.recycle()
+            small.recycle()
+            if (print.countOneBits() < 5) null else print shl 8 or (bounds.outHeight * 16L / bounds.outWidth).coerceAtMost(255)
+        }
+    }
+
     /** The part of a page that holds something, with its plain margins left out. Null when there is nothing worth cutting. */
     suspend fun content(image: PageImage): Rect? = withContext(Dispatchers.IO) {
         page(image).use { held ->

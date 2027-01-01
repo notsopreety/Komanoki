@@ -28,6 +28,16 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import androidx.compose.runtime.snapshotFlow
+import app.komanoki.data.HiddenPage
+import app.komanoki.data.PageMark
+import app.komanoki.data.Session
+import app.komanoki.image.samePicture
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
@@ -44,6 +54,8 @@ sealed interface PageState {
     /** [crop] is the part worth showing, when the user wants margins gone. */
     data class Ready(val width: Int, val height: Int, val crop: android.graphics.Rect? = null) : PageState
     data class Failed(val reason: String) : PageState
+    /** The user does not want to see this picture. */
+    data object Hidden : PageState
 }
 
 class ReaderPage(val chapterId: Long, val index: Int, val image: PageImage) {
@@ -79,6 +91,7 @@ class ReaderViewModel(
     private val c: Container,
     private val saved: SavedStateHandle,
     initialChapter: Long,
+    initialPage: Int = -1,
 ) : ViewModel() {
     val ui = MutableStateFlow(ReaderUi())
 
@@ -97,9 +110,40 @@ class ReaderViewModel(
     private var newPages = 0
     private var seconds = 0
     private var lastTurn = System.currentTimeMillis()
+    // One sitting, for the statistics.
+    private var sitting = System.currentTimeMillis()
+    private var sittingPages = 0
+    private var sittingSeconds = 0
+    private var hidden: List<Long> = emptyList()
+
+    /** Pages of the chapter on screen that carry a bookmark. */
+    val marks = snapshotFlow { current?.chapterId }.distinctUntilChanged()
+        .flatMapLatest { id -> if (id == null) flowOf(emptyList()) else c.db.marks().pages(id) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun mark() {
+        val page = current ?: return
+        val manga = ui.value.manga ?: return
+        val on = page.index in marks.value
+        c.scope.launch {
+            if (on) c.db.marks().remove(page.chapterId, page.index)
+            else c.db.marks().add(PageMark(mangaId = manga.id, chapterId = page.chapterId, page = page.index, at = System.currentTimeMillis()))
+        }
+    }
+
+    /** Hides [page] and everything that looks like it, in this source. False when it is too plain to recognise. */
+    suspend fun hide(page: ReaderPage): Boolean {
+        val source = ui.value.manga?.source ?: return false
+        val print = c.images.fingerprint(page.image) ?: return false
+        c.db.marks().hide(HiddenPage(source, print, System.currentTimeMillis()))
+        hidden = hidden + print
+        page.state = PageState.Hidden
+        for (other in flow()) if (other.state is PageState.Ready && c.images.fingerprint(other.image)?.let { samePicture(it, print) } == true) other.state = PageState.Hidden
+        return true
+    }
 
     init {
-        open(saved["chapter"] ?: initialChapter)
+        saved.get<Long>("chapter").let { old -> if (old == null) open(initialChapter, page = initialPage) else open(old) }
         // Pages that gave up while offline start again by themselves.
         viewModelScope.launch {
             c.net.online.drop(1).filter { it }.collect {
@@ -113,7 +157,7 @@ class ReaderViewModel(
         saved.get<Long>("chapter")?.let { open(it) }
     }
 
-    fun open(chapterId: Long, fromStart: Boolean = false) {
+    fun open(chapterId: Long, fromStart: Boolean = false, atEnd: Boolean = false, page: Int = -1) {
         save()
         saved["chapter"] = chapterId
         jobs.values.forEach { it.cancel() }
@@ -127,8 +171,9 @@ class ReaderViewModel(
                 val chapter = chapterDao.get(chapterId) ?: error("This chapter is no longer listed")
                 val manga = c.db.manga().get(chapter.mangaId) ?: error("This title is no longer stored")
                 ui.update { it.copy(manga = manga, mode = resolveMode(manga)) }
+                hidden = c.db.marks().hidden(manga.source).first().map { it.print }
                 val part = load(manga, chapter)
-                val start = if (fromStart || chapter.read) 0 else chapter.lastPage.coerceIn(0, part.pages.lastIndex)
+                val start = if (page >= 0) page.coerceIn(0, part.pages.lastIndex) else if (atEnd) part.pages.lastIndex else if (fromStart || chapter.read) 0 else chapter.lastPage.coerceIn(0, part.pages.lastIndex)
                 current = part.pages[start]
                 ui.update { it.copy(parts = listOf(part), loading = false) }
                 if (!c.settings.state.value.incognito) c.db.manga().touch(manga.id, System.currentTimeMillis())
@@ -192,6 +237,7 @@ class ReaderViewModel(
             saved["chapter"] = now.chapter.id
             val forward = ui.value.parts.indexOf(before) < ui.value.parts.indexOf(now)
             // Scrolled past the end: the last page may never have been the centre one.
+            sat()
             store(before, if (forward) before.pages.lastIndex else 0, finished = forward)
         }
         if (now === ui.value.parts.last() && page.index >= now.pages.size - ATTACH_AT && ui.value.nextError == null) attachNext()
@@ -261,11 +307,14 @@ class ReaderViewModel(
                     looks.trySend(Unit)
                 }
             }
+            if (hidden.isNotEmpty()) c.images.fingerprint(page.image)?.let { mine -> if (hidden.any { samePicture(it, mine) }) throw Unwanted() }
             val crop = if (c.settings.state.value.cropBorders) runCatching { c.images.content(page.image) }.getOrNull() else null
             page.ratio = if (crop != null) crop.height() / crop.width().toFloat() else h / w.toFloat()
             PageState.Ready(w, h, crop)
         } catch (e: CancellationException) {
             throw e
+        } catch (_: Unwanted) {
+            PageState.Hidden
         } catch (e: Exception) {
             PageState.Failed(e.friendly())
         } finally {
@@ -289,6 +338,7 @@ class ReaderViewModel(
 
     fun next() = part?.next?.let { open(it.id, fromStart = true) }
     fun previous() = part?.previous?.let { open(it.id, fromStart = true) }
+    fun pulledBack() = part?.previous?.let { open(it.id, atEnd = true) }
 
     fun setMode(mode: ReaderMode) {
         val manga = ui.value.manga ?: return
@@ -314,9 +364,19 @@ class ReaderViewModel(
     private fun count(page: ReaderPage) {
         val now = System.currentTimeMillis()
         // A page left open while making tea should not count as an hour of reading.
-        seconds += ((now - lastTurn) / 1000).coerceIn(0, 60).toInt()
+        val spent = ((now - lastTurn) / 1000).coerceIn(0, 60).toInt()
+        seconds += spent
+        sittingSeconds += spent
         lastTurn = now
-        if (seen.add(page.key)) newPages++
+        if (seen.add(page.key)) { newPages++; sittingPages++ }
+    }
+
+    /** Notes the sitting so far and starts a new one. */
+    private fun sat() {
+        val manga = ui.value.manga ?: return
+        val row = Session(mangaId = manga.id, startedAt = sitting, seconds = sittingSeconds, pages = sittingPages, strip = ui.value.mode == ReaderMode.LongStrip)
+        sitting = System.currentTimeMillis(); sittingPages = 0; sittingSeconds = 0
+        if (row.seconds >= 5 && !c.settings.state.value.incognito) c.scope.launch { c.db.taste().add(row) }
     }
 
     private fun save() {
@@ -340,7 +400,9 @@ class ReaderViewModel(
         }
     }
 
-    override fun onCleared() = save()
+    override fun onCleared() { save(); sat() }
+
+    private class Unwanted : Exception()
 
     private companion object {
         const val ATTACH_AT = 5

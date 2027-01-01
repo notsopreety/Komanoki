@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.net.Network
 import androidx.core.content.edit
 import app.komanoki.App
+import app.komanoki.R
 import app.komanoki.extension.Extensions
 import app.komanoki.novel.Translation
 import app.komanoki.track.Trackers
@@ -50,6 +51,22 @@ enum class TapZones(val label: String, val hint: String) {
     Kindle("One-handed", "Almost everywhere goes on"),
     Edges("Edges", "Both sides go on, the bottom middle goes back"),
     Off("Off", "Taps only show the controls"),
+    Custom("My own grid", "Nine areas, each with a tap and a long press"),
+}
+
+enum class TapAction(val label: String, val icon: Int) {
+    Next("Next page", R.drawable.ic_arrow_forward), Back("Previous page", R.drawable.ic_arrow_back),
+    NextChapter("Next chapter", R.drawable.ic_skip_next), PreviousChapter("Previous chapter", R.drawable.ic_skip_previous),
+    Controls("Show controls", R.drawable.ic_visibility_off), Options("Reader options", R.drawable.ic_tune),
+    Bookmark("Bookmark page", R.drawable.ic_bookmark_add), Nothing("Nothing", R.drawable.ic_close),
+}
+
+/** How a page sits on the screen before it is zoomed. */
+enum class Fit(val label: String) { Whole("Whole page"), Width("Width"), Height("Height") }
+
+enum class ReaderButton(val label: String, val icon: Int) {
+    Bookmark("Bookmark page", R.drawable.ic_bookmark_add), Pages("All pages", R.drawable.ic_view_day), Roll("Scroll by itself", R.drawable.ic_swipe_down),
+    Rotate("Turn the screen", R.drawable.ic_screen_rotation), Website("Open website", R.drawable.ic_public),
 }
 
 enum class PageTurn(val label: String) { Slide("Slide"), Curl("Paper"), Fade("Fade"), None("Instant") }
@@ -149,6 +166,20 @@ data class AppSettings(
     val pageNumber: Boolean = true,
     val stripGaps: Boolean = false,
     val skipRead: Boolean = false,
+    /** What each ninth of the screen does, row by row, for [TapZones.Custom]. */
+    val grid: List<TapAction> = listOf(TapAction.Back, TapAction.Back, TapAction.Next, TapAction.Back, TapAction.Controls, TapAction.Next, TapAction.Back, TapAction.Next, TapAction.Next),
+    val gridLong: List<TapAction> = List(9) { TapAction.Options },
+    val readerButtons: Set<ReaderButton> = setOf(ReaderButton.Bookmark, ReaderButton.Roll),
+    val fit: Fit = Fit.Whole,
+    val brightness: Float = 0f,
+    val contrast: Float = 0f,
+    val infoBar: Boolean = false,
+    /** Pulling past the first page goes back a chapter. */
+    val pullBack: Boolean = true,
+    /** Blanks an e-ink screen after this many pages; 0 never does. */
+    val flashEvery: Int = 0,
+    val flashWhite: Boolean = false,
+    val highRefresh: Boolean = false,
     // Novels
     val novelSize: Int = 18,
     val novelSpacing: Float = 1.6f,
@@ -162,6 +193,8 @@ data class AppSettings(
     val voice: String = "",
     // Extensions
     val systemInstall: Boolean = false,
+    /** Fixes for the built-in sources between app releases. */
+    val sourceUpdates: Boolean = true,
     // Privacy
     val appLock: Boolean = false,
     val lockAfterMinutes: Int = 0,

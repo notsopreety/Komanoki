@@ -59,6 +59,8 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import app.komanoki.R
+import androidx.compose.ui.AbsoluteAlignment
+import app.komanoki.data.Fit
 import app.komanoki.data.PageTurn
 import app.komanoki.ui.components.Symbol
 import coil3.compose.AsyncImage
@@ -98,6 +100,7 @@ fun cellsOf(parts: List<Part>): List<Cell> = buildList {
     for (part in parts) {
         for (page in part.pages) {
             val state = page.state
+            if (state is PageState.Hidden) continue
             if (state !is PageState.Ready) {
                 add(Band(page, 0, 0, 0, 0))
                 continue
@@ -123,6 +126,7 @@ fun LongStrip(
     list: LazyListState,
     sidePadding: Int,
     gaps: Boolean,
+    onHold: (Offset) -> Unit,
     onPage: (ReaderPage) -> Unit,
     onRetry: (ReaderPage) -> Unit,
     onTap: (Offset) -> Unit,
@@ -144,7 +148,7 @@ fun LongStrip(
     LazyColumn(
         state = list,
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.fillMaxSize().zoomable(zoom, onClick = onTap),
+        modifier = Modifier.fillMaxSize().zoomable(zoom, onClick = onTap, onLongClick = onHold),
     ) {
         items(cells, key = { it.key }, contentType = { if (it is Band) it.bottom > 0 else null }) { cell ->
             // On tablets a strip at full width would be enormous.
@@ -197,12 +201,13 @@ data class Leaf(val part: Part, val pages: List<ReaderPage>, val half: Int = 0) 
 
 /** The first page of a chapter stands alone so facing pages line up as in print. */
 fun leavesOf(parts: List<Part>, double: Boolean, split: Boolean = false): List<Leaf> = parts.flatMap { part ->
-    if (split && !double) return@flatMap part.pages.flatMap { page ->
+    val shown = part.pages.filter { it.state !is PageState.Hidden }
+    if (split && !double) return@flatMap shown.flatMap { page ->
         val s = page.state
         // A double page read on a narrow screen becomes two, in reading order.
         if (s is PageState.Ready && s.width > s.height * 1.1f) listOf(Leaf(part, listOf(page), 1), Leaf(part, listOf(page), 2)) else listOf(Leaf(part, listOf(page)))
     } + Leaf(part, emptyList())
-    val groups = if (!double) part.pages.map(::listOf) else listOf(part.pages.take(1)) + part.pages.drop(1).chunked(2)
+    val groups = if (!double) shown.map(::listOf) else (listOf(shown.take(1)) + shown.drop(1).chunked(2)).filter { it.isNotEmpty() }
     groups.map { Leaf(part, it) } + Leaf(part, emptyList())
 }
 
@@ -213,6 +218,8 @@ fun Paged(
     rightToLeft: Boolean,
     vertical: Boolean,
     turn: PageTurn,
+    fit: Fit,
+    onHold: (Offset) -> Unit,
     onPage: (ReaderPage) -> Unit,
     onRetry: (ReaderPage) -> Unit,
     onTap: (Offset) -> Unit,
@@ -228,8 +235,8 @@ fun Paged(
         val leaf = leaves.getOrNull(i)
         if (leaf != null) Box(if (vertical) Modifier else Modifier.turned(pager, i, turn, rightToLeft)) { when (leaf.pages.size) {
             0 -> Box(Modifier.fillMaxSize(), Alignment.Center) { chapterBreak(leaf.part) }
-            1 -> SinglePage(leaf.pages[0], leaf.half, rightToLeft, onRetry, onTap)
-            else -> DoublePage(if (rightToLeft) leaf.pages.reversed() else leaf.pages, onRetry, onTap)
+            1 -> SinglePage(leaf.pages[0], leaf.half, rightToLeft, fit, onHold, onRetry, onTap)
+            else -> DoublePage(if (rightToLeft) leaf.pages.reversed() else leaf.pages, onHold, onRetry, onTap)
         } }
     }
     val name: (Int) -> Any = { leaves.getOrNull(it)?.key ?: it }
@@ -279,7 +286,7 @@ private fun Modifier.turned(pager: PagerState, index: Int, turn: PageTurn, rtl: 
 }
 
 @Composable
-private fun SinglePage(page: ReaderPage, half: Int, rtl: Boolean, onRetry: (ReaderPage) -> Unit, onTap: (Offset) -> Unit) {
+private fun SinglePage(page: ReaderPage, half: Int, rtl: Boolean, fit: Fit, onHold: (Offset) -> Unit, onRetry: (ReaderPage) -> Unit, onTap: (Offset) -> Unit) {
     val state = page.state
     if (state is PageState.Ready) {
         val crop = state.crop ?: android.graphics.Rect(0, 0, state.width, state.height)
@@ -297,21 +304,25 @@ private fun SinglePage(page: ReaderPage, half: Int, rtl: Boolean, onRetry: (Read
             contentDescription = "Page ${page.index + 1}",
             state = rememberZoomableImageState(rememberZoomableState(ZoomSpec(maxZoomFactor = 4f))),
             onClick = onTap,
+            onLongClick = onHold,
+            // A page larger than the screen starts where reading starts.
+            alignment = if (fit == Fit.Whole) Alignment.Center else AbsoluteAlignment.TopRight.takeIf { rtl } ?: AbsoluteAlignment.TopLeft,
+            contentScale = when (fit) { Fit.Whole -> ContentScale.Fit; Fit.Width -> ContentScale.FillWidth; Fit.Height -> ContentScale.FillHeight },
             modifier = Modifier.fillMaxSize(),
         )
     } else {
-        Box(Modifier.fillMaxSize().zoomable(rememberZoomableState(), onClick = onTap), Alignment.Center) {
+        Box(Modifier.fillMaxSize().zoomable(rememberZoomableState(), onClick = onTap, onLongClick = onHold), Alignment.Center) {
             Arriving(page, onRetry, Modifier.fillMaxSize())
         }
     }
 }
 
 @Composable
-private fun DoublePage(pages: List<ReaderPage>, onRetry: (ReaderPage) -> Unit, onTap: (Offset) -> Unit) {
+private fun DoublePage(pages: List<ReaderPage>, onHold: (Offset) -> Unit, onRetry: (ReaderPage) -> Unit, onTap: (Offset) -> Unit) {
     val context = LocalContext.current
     BoxWithConstraints {
         val target = Size((constraints.maxWidth * 0.8f).toInt(), Int.MAX_VALUE / 2)
-        Row(Modifier.fillMaxSize().zoomable(rememberZoomableState(ZoomSpec(maxZoomFactor = 3f)), onClick = onTap)) {
+        Row(Modifier.fillMaxSize().zoomable(rememberZoomableState(ZoomSpec(maxZoomFactor = 3f)), onClick = onTap, onLongClick = onHold)) {
             pages.forEachIndexed { i, page ->
                 Box(Modifier.weight(1f).fillMaxHeight(), Alignment.Center) {
                     if (page.state is PageState.Ready) {

@@ -122,6 +122,15 @@ import app.komanoki.data.PageBackground
 import app.komanoki.data.PageTint
 import app.komanoki.data.PageTurn
 import app.komanoki.data.ReaderMode
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalWindowInfo
+import app.komanoki.data.Fit
+import app.komanoki.data.ReaderButton
+import app.komanoki.data.TapAction
+import app.komanoki.ui.Go
+import app.komanoki.ui.WebKey
 import app.komanoki.data.TapZones
 import app.komanoki.data.Turn
 import app.komanoki.data.enumOr
@@ -152,18 +161,20 @@ import uy.kohesive.injekt.api.get
 private class Mover(val step: (Int) -> Unit, val jump: (ReaderPage) -> Unit)
 
 @Composable
-fun ReaderScreen(chapterId: Long, seed: Int?, back: () -> Unit) {
+fun ReaderScreen(chapterId: Long, seed: Int?, page: Int, go: Go) {
+    val back = go.back
     val container = LocalContainer.current
-    val vm = viewModel(key = "reader") { ReaderViewModel(container, createSavedStateHandle(), chapterId) }
+    val vm = viewModel(key = "reader") { ReaderViewModel(container, createSavedStateHandle(), chapterId, page) }
     val ui by vm.ui.collectAsStateWithLifecycle()
     val settings = LocalSettings.current
     var chrome by rememberSaveable { mutableStateOf(true) }
     var sheet by remember { mutableStateOf(false) }
+    var overview by remember { mutableStateOf(false) }
     var rolling by remember { mutableStateOf(false) }
     var mover by remember { mutableStateOf<Mover?>(null) }
     val focus = remember { FocusRequester() }
 
-    Immersive(hideBars = !chrome, keepOn = settings.keepScreenOn || rolling, turn = settings.turn)
+    Immersive(hideBars = !chrome, keepOn = settings.keepScreenOn || rolling, turn = settings.turn, fast = settings.highRefresh)
     LaunchedEffect(Unit) { focus.requestFocus() }
     // Get out of the way as soon as the pages arrive.
     LaunchedEffect(ui.loading) {
@@ -173,6 +184,18 @@ fun ReaderScreen(chapterId: Long, seed: Int?, back: () -> Unit) {
         }
     }
 
+    val act: (TapAction) -> Unit = { action ->
+        when (action) {
+            TapAction.Next -> mover?.step?.invoke(1)
+            TapAction.Back -> mover?.step?.invoke(-1)
+            TapAction.NextChapter -> vm.next()
+            TapAction.PreviousChapter -> vm.previous()
+            TapAction.Controls -> if (rolling) rolling = false else chrome = !chrome
+            TapAction.Options -> sheet = true
+            TapAction.Bookmark -> vm.mark()
+            TapAction.Nothing -> {}
+        }
+    }
     CoverTheme(seed) {
         val back0 = when (settings.background) {
             PageBackground.Theme -> MaterialTheme.colorScheme.surfaceContainerLowest
@@ -214,27 +237,28 @@ fun ReaderScreen(chapterId: Long, seed: Int?, back: () -> Unit) {
                     ui.loading || ui.parts.isEmpty() -> Loading()
                     // Opening another chapter starts a new flow; attaching one does not.
                     else -> key(ui.parts.first().chapter.id, ui.mode, double) {
-                        Box(Modifier.fillMaxSize().tinted(settings.tint)) {
-                            Content(ui, vm, double, widthPx, rolling, settings.scrollSpeed, { mover = it }, {
-                                if (rolling) rolling = false else chrome = !chrome
-                            }, back)
+                        Box(Modifier.fillMaxSize().tinted(settings.tint, settings.brightness, settings.contrast).then(if (settings.pullBack) Modifier.pullBack(ui.mode, vm) else Modifier)) {
+                            Content(ui, vm, double, widthPx, rolling, settings.scrollSpeed, { mover = it }, act, back)
                         }
                     }
                 }
                 if (settings.dim > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = settings.dim * 0.8f)))
-                if (!chrome && settings.pageNumber && !ui.loading) vm.part?.let { p ->
+                Flash(settings, vm)
+                if (!chrome && settings.infoBar && !ui.loading) InfoBar(vm, Modifier.align(Alignment.BottomCenter))
+                else if (!chrome && settings.pageNumber && !ui.loading) vm.part?.let { p ->
                     Text(
                         "${(vm.current?.index ?: 0) + 1} / ${p.pages.size}", Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).background(Color.Black.copy(alpha = 0.45f), CircleShape).padding(10.dp, 2.dp),
                         color = Color.White, style = MaterialTheme.typography.labelSmall,
                     )
                 }
                 Chrome(
-                    chrome || ui.loading || ui.error != null, ui, vm, { mover }, { sheet = true }, back,
+                    chrome || ui.loading || ui.error != null, ui, vm, { mover }, { sheet = true }, { overview = true }, go,
                     rolling = rolling, roll = { rolling = it; if (it) chrome = false },
                 )
             }
         }
         if (sheet) ReaderSheet(ui, vm, container) { sheet = false }
+        if (overview) Overview(vm, { overview = false }) { mover?.jump?.invoke(it) }
     }
 }
 
@@ -247,13 +271,14 @@ private fun Content(
     rolling: Boolean,
     speed: Float,
     setMover: (Mover) -> Unit,
-    toggleChrome: () -> Unit,
+    act: (TapAction) -> Unit,
     back: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     // Where the reader is now, not where the chapter opened: this runs again after a rotation,
     // an unfold or a mode change.
     val start = remember { Snapshot.withoutReadObservation { vm.current } }
+    val toggleChrome = { act(TapAction.Controls) }
     val chapterBreak: @Composable (Part) -> Unit = { part ->
         ChapterBreak(part, attached = part !== ui.parts.last(), error = ui.nextError, onRetry = vm::attachNext, onClose = back)
     }
@@ -289,7 +314,8 @@ private fun Content(
             }
         }
         val s = LocalSettings.current
-        LongStrip(cells, list, s.sidePadding, s.stripGaps, vm::onPage, vm::retry, { at ->
+        LongStrip(cells, list, s.sidePadding, s.stripGaps, { at -> act(held(s, at, widthPx, list.layoutInfo.viewportSize.height)) }, vm::onPage, vm::retry, { at ->
+            if (s.tapZones == TapZones.Custom && !rolling) return@LongStrip act(s.grid.ninth(at, widthPx, list.layoutInfo.viewportSize.height))
             // On a strip, taps only turn when the user picked zones that reach over the middle.
             val by = if (rolling || s.tapZones == TapZones.Sides || s.tapZones == TapZones.Edges) 0 else zone(s, at, widthPx, list.layoutInfo.viewportSize.height, false)
             if (by == 0) toggleChrome() else scope.launch { list.animateScrollBy(by * list.layoutInfo.viewportSize.height * 0.8f) }
@@ -317,8 +343,9 @@ private fun Content(
             }
         }
         Paged(
-            leaves, pager, rtl, ui.mode == ReaderMode.Vertical, s.pageTurn, vm::onPage, vm::retry,
+            leaves, pager, rtl, ui.mode == ReaderMode.Vertical, s.pageTurn, s.fit, { at -> act(held(s, at, widthPx, pager.layoutInfo.viewportSize.height)) }, vm::onPage, vm::retry,
             onTap = { at ->
+                if (s.tapZones == TapZones.Custom && !rolling) return@Paged act(s.grid.ninth(at, widthPx, pager.layoutInfo.viewportSize.height))
                 val by = if (rolling) 0 else zone(s, at, widthPx, pager.layoutInfo.viewportSize.height, rtl)
                 if (by == 0) toggleChrome() else step(by)
             },
@@ -334,12 +361,17 @@ private fun Chrome(
     vm: ReaderViewModel,
     mover: () -> Mover?,
     openSheet: () -> Unit,
-    back: () -> Unit,
+    openPages: () -> Unit,
+    go: Go,
     rolling: Boolean,
     roll: (Boolean) -> Unit,
 ) {
     val motion = MaterialTheme.motionScheme
     val part = vm.part
+    val back = go.back
+    val c = LocalContainer.current
+    val s = LocalSettings.current
+    val marks by vm.marks.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize()) {
         AnimatedVisibility(
             visible,
@@ -368,8 +400,25 @@ private fun Chrome(
                             overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    IconToggleButton(rolling, roll, shapes = IconButtonDefaults.toggleableShapes()) {
-                        Symbol(R.drawable.ic_swipe_down, "Scroll by itself")
+                    ReaderButton.entries.filter { it in s.readerButtons }.forEach { b ->
+                        when (b) {
+                            ReaderButton.Roll -> IconToggleButton(rolling, roll, shapes = IconButtonDefaults.toggleableShapes()) { Symbol(b.icon, b.label) }
+                            ReaderButton.Bookmark -> {
+                                val on = vm.current?.index in marks
+                                IconToggleButton(on, { vm.mark() }, shapes = IconButtonDefaults.toggleableShapes()) { Symbol(if (on) R.drawable.ic_bookmark_fill else b.icon, if (on) "Remove bookmark" else b.label) }
+                            }
+                            ReaderButton.Pages -> IconButton(openPages, shapes = IconButtonDefaults.shapes()) { Symbol(b.icon, b.label) }
+                            ReaderButton.Rotate -> {
+                                val wide = LocalWindowInfo.current.containerSize.let { it.width > it.height }
+                                IconButton({ c.settings.update { copy(turn = if (wide) Turn.Portrait else Turn.Landscape) } }, shapes = IconButtonDefaults.shapes()) { Symbol(b.icon, b.label) }
+                            }
+                            ReaderButton.Website -> IconButton({
+                                part?.let { p -> c.scope.launch(Dispatchers.Main) {
+                                    val m = ui.manga ?: return@launch
+                                    withContext(Dispatchers.IO) { runCatching { c.library.source(m.source).let { it.chapterUrl(p.chapter) ?: it.webUrl(m) } }.getOrNull() }?.let { go.to(WebKey(it, m.source)) }
+                                } }
+                            }, shapes = IconButtonDefaults.shapes()) { Symbol(b.icon, b.label) }
+                        }
                     }
                     IconButton(onClick = openSheet, shapes = IconButtonDefaults.shapes()) {
                         Symbol(R.drawable.ic_tune, "Reader options")
@@ -391,7 +440,7 @@ private fun Chrome(
                 IconButton(onClick = { vm.previous() }, enabled = part?.previous != null, shapes = IconButtonDefaults.shapes()) {
                     Symbol(R.drawable.ic_skip_previous, "Previous chapter")
                 }
-                PageSlider(part, ui.mode == ReaderMode.RightToLeft, vm, mover, Modifier.weight(1f))
+                PageSlider(part, ui.mode == ReaderMode.RightToLeft, vm, mover, openPages, Modifier.weight(1f))
                 IconButton(onClick = { vm.next() }, enabled = part?.next != null, shapes = IconButtonDefaults.shapes()) {
                     Symbol(R.drawable.ic_skip_next, "Next chapter")
                 }
@@ -402,7 +451,7 @@ private fun Chrome(
 
 /** Works like a video's seek bar: the lighter stretch shows what is already on the device. */
 @Composable
-private fun PageSlider(part: Part?, rtl: Boolean, vm: ReaderViewModel, mover: () -> Mover?, modifier: Modifier) {
+private fun PageSlider(part: Part?, rtl: Boolean, vm: ReaderViewModel, mover: () -> Mover?, openPages: () -> Unit, modifier: Modifier) {
     val pages = part?.pages.orEmpty()
     val last = pages.lastIndex.coerceAtLeast(1)
     val here = vm.current?.index ?: 0
@@ -454,7 +503,8 @@ private fun PageSlider(part: Part?, rtl: Boolean, vm: ReaderViewModel, mover: ()
         Text(
             if (pages.isEmpty()) "–" else "${shown + 1}/${pages.size}",
             style = MaterialTheme.typography.labelLargeEmphasized,
-            modifier = Modifier.semantics { contentDescription = "Page ${shown + 1} of ${pages.size}" },
+            modifier = Modifier.clip(CircleShape).clickable(onClickLabel = "Show all pages", onClick = openPages).padding(8.dp, 12.dp)
+                .semantics { contentDescription = "Page ${shown + 1} of ${pages.size}" },
         )
     }
 }
@@ -466,7 +516,7 @@ private fun zone(s: AppSettings, at: Offset, width: Int, height: Int, rtl: Boole
     // Sides follow the reading direction; zones that mean "on" by themselves do not.
     val sides = if (rtl) -1 else 1
     val by = when (s.tapZones) {
-        TapZones.Off -> 0
+        TapZones.Off, TapZones.Custom -> 0
         TapZones.Sides -> if (x < 0.28f) -sides else if (x > 0.72f) sides else 0
         TapZones.LShape -> if (y < 0.28f || (x < 0.28f && y < 0.72f)) -1 else if (y > 0.72f || x > 0.72f) 1 else 0
         TapZones.Kindle -> if (y < 0.15f) 0 else if (x < 0.3f) -1 else 1
@@ -474,6 +524,12 @@ private fun zone(s: AppSettings, at: Offset, width: Int, height: Int, rtl: Boole
     }
     return if (s.invertTaps) -by else by
 }
+
+private fun <T> List<T>.ninth(at: Offset, width: Int, height: Int): T =
+    this[(at.y / height.coerceAtLeast(1) * 3).toInt().coerceIn(0, 2) * 3 + (at.x / width.coerceAtLeast(1) * 3).toInt().coerceIn(0, 2)]
+
+/** What a long press does: the user's own choice, or the options. */
+private fun held(s: AppSettings, at: Offset, width: Int, height: Int) = if (s.tapZones == TapZones.Custom) s.gridLong.ninth(at, width, height) else TapAction.Options
 
 private fun modeIcon(mode: ReaderMode) = when (mode) {
     ReaderMode.Vertical -> R.drawable.ic_swap_vert
@@ -489,6 +545,7 @@ private fun ReaderSheet(ui: ReaderUi, vm: ReaderViewModel, c: Container, onClose
     val s = LocalSettings.current
     val context = LocalContext.current
     val page = vm.current
+    val marks by vm.marks.collectAsStateWithLifecycle()
     ModalBottomSheet(onDismissRequest = onClose) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
             Heading("Reading mode")
@@ -512,12 +569,19 @@ private fun ReaderSheet(ui: ReaderUi, vm: ReaderViewModel, c: Container, onClose
                 SwitchLine("Crop borders", s.cropBorders, 0, 2) { v -> c.settings.update { copy(cropBorders = v) }; vm.reopen() }
                 SwitchLine("Split wide pages", s.splitWide, 1, 2) { v -> c.settings.update { copy(splitWide = v) } }
             }
+            if (ui.mode != ReaderMode.LongStrip) {
+                Heading("Fit the page by")
+                Choice(Fit.entries, s.fit, { c.settings.update { copy(fit = it) } }, { it.label })
+            }
             Heading("Page turn")
             Choice(PageTurn.entries, s.pageTurn, { c.settings.update { copy(pageTurn = it) } }, { it.label })
             Heading("Background")
             Choice(PageBackground.entries, s.background, { c.settings.update { copy(background = it) } }, { it.label })
             Heading("Page colours")
             Choice(PageTint.entries, s.tint, { c.settings.update { copy(tint = it) } }, { it.label })
+            Heading("Brightness and contrast")
+            Slider(s.brightness, { c.settings.update { copy(brightness = if (kotlin.math.abs(it) < 0.03f) 0f else it) } }, Modifier.semantics { contentDescription = "Page brightness" }, valueRange = -0.5f..0.5f)
+            Slider(s.contrast, { c.settings.update { copy(contrast = if (kotlin.math.abs(it) < 0.03f) 0f else it) } }, Modifier.semantics { contentDescription = "Page contrast" }, valueRange = -0.5f..0.5f)
             Heading("Dim")
             Slider(s.dim, { c.settings.update { copy(dim = it) } }, Modifier.semantics { contentDescription = "Dim the page" })
             Heading("Self-scrolling speed")
@@ -527,7 +591,9 @@ private fun ReaderSheet(ui: ReaderUi, vm: ReaderViewModel, c: Container, onClose
             )
             if (page != null) {
                 Heading("Page ${page.index + 1}")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton({ onClose(); vm.mark() }, shapes = ButtonDefaults.shapes()) { Text(if (page.index in marks) "Remove bookmark" else "Bookmark") }
+                    FilledTonalButton({ onClose(); c.scope.launch { attempt(context) { check(vm.hide(page)) { "This page is too plain to recognise again" } } } }, shapes = ButtonDefaults.shapes()) { Text("Never show") }
                     // The app scope: the file is written even if the sheet closes first.
                     FilledTonalButton({ onClose(); c.scope.launch { share(context, c, page.image) } }, shapes = ButtonDefaults.shapes()) {
                         Symbol(R.drawable.ic_share)
@@ -590,15 +656,9 @@ private suspend fun attempt(context: Context, block: suspend () -> Unit) = withC
     }
 }
 
-private fun Modifier.tinted(tint: PageTint): Modifier {
-    val matrix = when (tint) {
-        PageTint.None -> return this
-        PageTint.Grey -> ColorMatrix().apply { setToSaturation(0f) }
-        PageTint.Warm -> ColorMatrix().apply { setToScale(1f, 0.93f, 0.78f, 1f) }
-        PageTint.Invert -> ColorMatrix(
-            floatArrayOf(-1f, 0f, 0f, 0f, 255f, 0f, -1f, 0f, 0f, 255f, 0f, 0f, -1f, 0f, 255f, 0f, 0f, 0f, 1f, 0f),
-        )
-    }
+private fun Modifier.tinted(tint: PageTint, brightness: Float, contrast: Float): Modifier {
+    if (tint == PageTint.None && brightness == 0f && contrast == 0f) return this
+    val matrix = colours(tint, brightness, contrast)
     val paint = Paint().apply { colorFilter = ColorFilter.colorMatrix(matrix) }
     return drawWithContent {
         drawIntoCanvas { canvas ->
@@ -609,9 +669,38 @@ private fun Modifier.tinted(tint: PageTint): Modifier {
     }
 }
 
+private fun colours(tint: PageTint, brightness: Float, contrast: Float): ColorMatrix {
+    val base = when (tint) {
+        PageTint.None -> ColorMatrix()
+        PageTint.Grey -> ColorMatrix().apply { setToSaturation(0f) }
+        PageTint.Warm -> ColorMatrix().apply { setToScale(1f, 0.93f, 0.78f, 1f) }
+        PageTint.Invert -> ColorMatrix(
+            floatArrayOf(-1f, 0f, 0f, 0f, 255f, 0f, -1f, 0f, 0f, 255f, 0f, 0f, -1f, 0f, 255f, 0f, 0f, 0f, 1f, 0f),
+        )
+    }
+    // Contrast turns around middle grey, then everything gets lighter or darker.
+    val scale = if (contrast >= 0) 1 + contrast * 2 else 1 + contrast
+    val shift = 127.5f * (1 - scale) + brightness * 200
+    for (row in 0..2) {
+        for (col in 0..3) base[row, col] = base[row, col] * scale
+        base[row, 4] = base[row, 4] * scale + shift
+    }
+    return base
+}
+
 @Composable
-fun Immersive(hideBars: Boolean, keepOn: Boolean, turn: Turn = Turn.Free) {
+fun Immersive(hideBars: Boolean, keepOn: Boolean, turn: Turn = Turn.Free, fast: Boolean = false) {
     val activity = LocalActivity.current
+    DisposableEffect(activity, fast) {
+        val w = activity?.window
+        if (fast && w != null) {
+            @Suppress("DEPRECATION") val display = if (Build.VERSION.SDK_INT >= 30) activity.display else activity.windowManager.defaultDisplay
+            val now = display?.mode
+            val best = display?.supportedModes?.filter { it.physicalWidth == now?.physicalWidth && it.physicalHeight == now.physicalHeight }?.maxByOrNull { it.refreshRate }
+            if (best != null) w.attributes = w.attributes.apply { preferredDisplayModeId = best.modeId }
+        }
+        onDispose { if (fast && w != null) w.attributes = w.attributes.apply { preferredDisplayModeId = 0 } }
+    }
     DisposableEffect(turn) {
         activity?.requestedOrientation = when (turn) {
             Turn.Free -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED

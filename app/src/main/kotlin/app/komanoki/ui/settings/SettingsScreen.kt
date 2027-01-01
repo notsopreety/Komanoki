@@ -1,5 +1,12 @@
 package app.komanoki.ui.settings
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.text.style.TextAlign
+import app.komanoki.data.TapAction
+import app.komanoki.data.TapZones
+import app.komanoki.data.ReaderButton
+import app.komanoki.ui.components.Choice
+import app.komanoki.ui.components.Symbol
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.Switch
@@ -9,6 +16,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.foundation.selection.toggleable
+import app.komanoki.source.live.ActiveParsers
 import app.komanoki.ui.components.Tool
 import app.komanoki.data.Swap
 import app.komanoki.ui.theme.supportsWallpaperColor
@@ -212,6 +220,8 @@ private fun rememberPages(go: Go, say: (String) -> Unit): List<SettingsDef> {
                 choice("Default mode", s.readerMode, { it.label }, R.drawable.ic_auto_stories) { v -> set { copy(readerMode = v) } },
                 choice("Page turn", s.pageTurn, { it.label }, R.drawable.ic_menu_book) { v -> set { copy(pageTurn = v) } },
                 choice("Tap zones", s.tapZones, { it.label }, R.drawable.ic_touch_app, { it.hint }) { v -> set { copy(tapZones = v) } },
+                Item.Custom("Tap grid") { if (s.tapZones == TapZones.Custom) TapGrid(s) { block -> set(block) } },
+                Item.Toggle("Pull past the start for the chapter before", null, R.drawable.ic_swipe_down, s.pullBack) { v -> set { copy(pullBack = v) } },
                 Item.Toggle("Swap tap sides", null, R.drawable.ic_swap_horiz, s.invertTaps) { v -> set { copy(invertTaps = v) } },
                 Item.Toggle("Volume keys turn pages", null, R.drawable.ic_skip_next, s.volumeKeys) { v -> set { copy(volumeKeys = v) } },
                 Item.Toggle("Skip chapters you have read", "When going on to the next one", R.drawable.ic_done_all, s.skipRead) { v -> set { copy(skipRead = v) } },
@@ -224,8 +234,21 @@ private fun rememberPages(go: Go, say: (String) -> Unit): List<SettingsDef> {
                 Item.Toggle("Two pages side by side", "On wide windows, in page-by-page modes", R.drawable.ic_view_day, s.twoPages) { v -> set { copy(twoPages = v) } },
                 Item.Amount("Side margins of a long strip", s.sidePadding.toFloat(), 0f..25f, 4, "${s.sidePadding} %") { v -> set { copy(sidePadding = v.roundToInt()) } },
                 Item.Toggle("Gaps in a long strip", null, R.drawable.ic_view_day, s.stripGaps) { v -> set { copy(stripGaps = v) } },
+                choice("Fit pages by", s.fit, { it.label }, R.drawable.ic_crop) { v -> set { copy(fit = v) } },
                 Item.Toggle("Page number", null, R.drawable.ic_info, s.pageNumber) { v -> set { copy(pageNumber = v) } },
+                Item.Toggle("Info line", "Chapter, progress, clock and battery", R.drawable.ic_schedule, s.infoBar) { v -> set { copy(infoBar = v) } },
                 Item.Toggle("Keep screen on", null, R.drawable.ic_screen_lock_portrait, s.keepScreenOn) { v -> set { copy(keepScreenOn = v) } },
+                Item.Toggle("Fastest refresh rate", "Smoother scrolling, uses more battery", R.drawable.ic_bolt, s.highRefresh) { v -> set { copy(highRefresh = v) } },
+            )),
+            Group("Buttons at the top", ReaderButton.entries.map { b ->
+                Item.Toggle(b.label, null, b.icon, b in s.readerButtons) { v -> set { copy(readerButtons = if (v) readerButtons + b else readerButtons - b) } }
+            }),
+            Group("E-ink screens", listOf(
+                choice("Blank the screen", s.flashEvery.let { n -> Flashes.minBy { kotlin.math.abs(it.pages - n) } }, { it.label }, R.drawable.ic_contrast) { v -> set { copy(flashEvery = v.pages) } },
+                Item.Toggle("Blank in white", null, null, s.flashWhite, s.flashEvery > 0) { v -> set { copy(flashWhite = v) } },
+            )),
+            Group("Pages you never want to see", listOf(
+                Item.Action("Show hidden pages again", "Hide one from the reader's options, such as a credits page", R.drawable.ic_visibility_off) { clear = "Every page you chose to hide shows up again." to { c.scope.launch { c.db.marks().unhideAll() } } },
             )),
         )),
         SettingsDef("novel", "Novel reader", "Text, paper, narration", R.drawable.ic_text_fields, listOf(
@@ -275,6 +298,10 @@ private fun rememberPages(go: Go, say: (String) -> Unit): List<SettingsDef> {
             )),
         )),
         SettingsDef("sources", "Sources and extensions", "Languages, adult titles, stores", R.drawable.ic_extension, listOf(
+            Group("Built-in sources", listOf(
+                Item.Toggle("Keep sources working", "Takes signed fixes from Komanoki's GitHub page without an app update", R.drawable.ic_build, s.sourceUpdates) { v -> set { copy(sourceUpdates = v) } },
+                Item.Action("Look for fixes now", "Version ${ActiveParsers.bundle.revision.take(8)}" + if (ActiveParsers.isBuiltIn) ", came with the app" else ", downloaded", R.drawable.ic_refresh) { attempt { if (c.parserUpdates.checkNow()) "Your sources are up to date now" else "Nothing newer yet" } },
+            )),
             Group("Sources", listOf(
                 Item.Action("Choose sources", "Hundreds, in many languages", R.drawable.ic_translate) { go.to(SourcesKey) },
                 Item.Action("Extension stores", "Where extensions come from", R.drawable.ic_hub) { go.to(StoresKey) },
@@ -353,6 +380,42 @@ private fun rememberPages(go: Go, say: (String) -> Unit): List<SettingsDef> {
             )),
         )),
     )
+}
+
+private enum class Flashing(val pages: Int, val label: String) { Never(0, "Never"), Every(1, "Every page"), Third(3, "Every 3 pages"), Fifth(5, "Every 5 pages"), Tenth(10, "Every 10 pages") }
+
+private val Flashes = Flashing.entries
+
+/** The screen in nine areas. Tap one to choose what it does. */
+@Composable
+private fun TapGrid(s: AppSettings, set: (AppSettings.() -> AppSettings) -> Unit) {
+    var long by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<Int?>(null) }
+    val grid = if (long) s.gridLong else s.grid
+    Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
+            Choice(listOf(false, true), long, { long = it }, { if (it) "Long press" else "Tap" })
+            for (row in 0..2) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (col in 0..2) {
+                    val i = row * 3 + col
+                    val action = grid[i]
+                    Surface({ editing = i }, Modifier.weight(1f).heightIn(min = 84.dp), shape = MaterialTheme.shapes.large, color = if (action == TapAction.Controls || action == TapAction.Nothing) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.secondaryContainer) {
+                        Column(Modifier.padding(6.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+                            Symbol(action.icon)
+                            Text(action.label, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
+                        }
+                    }
+                }
+            }
+            TextButton({ set { copy(grid = AppSettings().grid, gridLong = AppSettings().gridLong) } }, ButtonDefaults.shapes()) { Text("Reset") }
+        }
+    }
+    editing?.let { i ->
+        Pick("${listOf("Top", "Middle", "Bottom")[i / 3]} ${listOf("left", "centre", "right")[i % 3]}", TapAction.entries.map { it.label }, setOf(grid[i].ordinal), false, { editing = null }) { picked ->
+            val action = TapAction.entries[picked.first()]
+            set { if (long) copy(gridLong = gridLong.toMutableList().also { it[i] = action }) else copy(grid = grid.toMutableList().also { it[i] = action }) }
+        }
+    }
 }
 
 private val Hours = listOf(3, 6, 8, 12, 24, 48, 168)

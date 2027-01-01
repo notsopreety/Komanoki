@@ -145,7 +145,7 @@ import uy.kohesive.injekt.api.get
 
 /** [origin] says which tile the cover flies from, and keeps keys unique between tabs. */
 @Serializable data class DetailKey(val id: Long, val tab: String, val origin: String) : NavKey
-@Serializable data class ReaderKey(val chapterId: Long, val seed: Int?) : NavKey
+@Serializable data class ReaderKey(val chapterId: Long, val seed: Int?, val page: Int = -1) : NavKey
 @Serializable data class NovelKey(val chapterId: Long, val seed: Int?) : NavKey
 
 /** Where a notification or another app leads. */
@@ -387,10 +387,10 @@ private fun tabEntries(tab: Tab, stack: NavBackStack<NavKey>, go: Go): List<NavE
             entry<UpdateKey> { UpdateScreen(go.back) }
             entry<StoresKey> { StoresScreen(go.back) }
             entry<ExtensionKey> { key -> ExtensionScreen(key.pkg, go) }
-            entry<SourceSettingsKey> { key -> SourceSettingsScreen(key.id, go.back) }
+            entry<SourceSettingsKey> { key -> SourceSettingsScreen(key.id, go) }
             entry<WebKey> { key -> WebScreen(key.url, key.source, go.back) }
             entry<DetailKey>(metadata = detail) { key -> Scoped { DetailScreen(key.id, coverKey(key.origin, key.id), go) } }
-            entry<ReaderKey> { key -> ReaderScreen(key.chapterId, key.seed, go.back) }
+            entry<ReaderKey> { key -> ReaderScreen(key.chapterId, key.seed, key.page, go) }
             more(go)
         },
     )
