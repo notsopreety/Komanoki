@@ -161,7 +161,7 @@ private fun SourceList(go: Go, say: suspend (String) -> Unit) {
                     trail = {
                         Row {
                             Tool(R.drawable.ic_push_pin, "Move ${s.name} to the top") { c.catalogs.moveToFront(s.id) }
-                            if (s.origin == Origin.Extension || s.origin == Origin.Plugin) Tool(R.drawable.ic_tune, "Settings of ${s.name}") { go.to(SourceSettingsKey(s.id)) }
+                            if (s.origin == Origin.Extension || s.origin == Origin.Plugin || s.origin == Origin.Library) Tool(R.drawable.ic_tune, "Settings of ${s.name}") { go.to(SourceSettingsKey(s.id)) }
                         }
                     },
                 ) { c.settings.update { copy(sourceId = s.id) }; go.to(SourceKey(s.id)) }

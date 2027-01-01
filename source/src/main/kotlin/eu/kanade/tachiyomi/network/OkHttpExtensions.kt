@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.network
 
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.json.Json
@@ -74,7 +76,10 @@ fun Call.asObservableSuccess(): Observable<Response> {
 
 // Based on https://github.com/square/okhttp/blob/master/okhttp-coroutines/src/main/kotlin/okhttp3/coroutines/ExecuteAsync.kt
 // and https://github.com/gildor/kotlin-coroutines-okhttp
+@OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
 private suspend fun Call.await(callStack: Array<StackTraceElement>): Response {
+    // The body is read after this returns, by code that cannot be cancelled: a stalled one would hold its caller for minutes.
+    currentCoroutineContext()[Job]?.invokeOnCompletion(onCancelling = true) { cause -> if (cause != null) cancel() }
     return suspendCancellableCoroutine { continuation ->
         continuation.invokeOnCancellation {
             try {

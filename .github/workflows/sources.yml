@@ -1,0 +1,72 @@
+# Publishes newer parsers for the apps already installed. Started by hand only: what it publishes runs on every
+# phone with "Keep sources working" on, so look at the commits since the last one first. See docs/SOURCES.md.
+name: Publish sources
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full commit id of Kotatsu-Redo/kotatsu-parsers-redo
+        required: true
+permissions:
+  contents: read
+concurrency: { group: sources }
+defaults:
+  run: { shell: bash }
+env:
+  COMMIT: ${{ inputs.commit }}
+jobs:
+  # Runs code of the library, so it never sees the key.
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: The commit must be given in full
+        run: '[[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@v4
+        with: { repository: Kotatsu-Redo/kotatsu-parsers-redo, ref: "${{ inputs.commit }}", persist-credentials: false }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { cache-disabled: true }
+      - run: ./gradlew test --tests '*ParsersBundleTest' --tests '*TextChaptersTest'
+  publish:
+    needs: check
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: app, persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { repository: Kotatsu-Redo/kotatsu-parsers-redo, ref: "${{ inputs.commit }}", path: parsers, persist-credentials: false }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { cache-disabled: true }
+      - name: Build
+        working-directory: parsers
+        run: ./gradlew parsersBundleZip
+      - name: Sign
+        working-directory: parsers
+        env:
+          PARSERS_SIGNING_KEY: ${{ secrets.SOURCES_SIGNING_KEY }}
+        run: ./gradlew parsersBundle -PparsersPublicKey="$(sed -n 's/^komanoki.sourcesKey=//p' ../app/gradle.properties)"
+      - name: Publish
+        working-directory: parsers/build/parsersBundle/out
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view sources > /dev/null 2>&1 || gh release create sources --prerelease --latest=false \
+            --title "Source updates" --notes "Signed fixes that Komanoki takes in by itself. This is not an app: download Komanoki from the latest release."
+          manifest=$(ls parsers-v*.json)
+          file=$(jq -r .payload "$manifest" | base64 -d | jq -r .file)
+          test -f "$file"
+          # The parsers first, then the manifest that points at them.
+          gh release upload sources "$file" --clobber
+          gh release upload sources "$manifest" --clobber
+          # An app that read the previous manifest a moment ago still finds its file.
+          gh release view sources --json assets --jq '.assets[].name' | grep -E "^${manifest%.json}-[0-9]+\.zip$" | sort -t- -k3,3n | head -n -3 \
+            | while read -r name; do gh release delete-asset sources "$name" --yes; done

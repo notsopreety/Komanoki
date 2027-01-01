@@ -131,6 +131,7 @@ class SourceViewModel(private val c: Container, private val id: Long, text: Stri
 
     init {
         viewModelScope.launch {
+            c.parserUpdates.tick()
             val info = withContext(Dispatchers.Default) { c.catalogs.info(id) }
             ui.update { it.copy(info = info) }
             if (genre.isNotEmpty()) {
@@ -139,7 +140,7 @@ class SourceViewModel(private val c: Container, private val id: Long, text: Stri
                 if (query != null) ui.update { it.copy(query = query, filters = it.filters.copy(native = query.native)) }
             }
             reload()
-            val adjustable = withContext(Dispatchers.IO) { runCatching { c.library.source(id).configurable != null }.getOrDefault(false) }
+            val adjustable = withContext(Dispatchers.IO) { runCatching { c.library.source(id).adjustable }.getOrDefault(false) }
             ui.update { it.copy(adjustable = adjustable) }
             // Filters are optional: a source that cannot list them still browses fine.
             val filters = withContext(Dispatchers.IO) { runCatching { c.library.source(id).filters() }.getOrNull() } ?: return@launch

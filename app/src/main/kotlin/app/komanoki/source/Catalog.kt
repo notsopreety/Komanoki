@@ -84,6 +84,7 @@ interface Catalog {
 
     /** Set when the source has settings of its own. */
     val configurable: ConfigurableSource? get() = null
+    val adjustable: Boolean get() = configurable != null
 
     /** Turns a page into the address of its image. */
     suspend fun resolve(page: PageRef): String

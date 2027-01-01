@@ -24,7 +24,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.koitharu.kotatsu.parsers.core.ParsersBundleImpl
+import org.koitharu.kotatsu.parsers.model.ParserMangaSource
+import app.komanoki.source.live.ActiveParsers
 import org.koitharu.kotatsu.parsers.model.ContentType
 
 /** Every source the app knows, from all origins, and which of them the user reads from. */
@@ -38,9 +39,23 @@ class Catalogs(
     private val scope: CoroutineScope,
 ) {
     private val live = ConcurrentHashMap<Long, Catalog>()
-    private val parserSources by lazy { ParsersBundleImpl.sources.associateBy { idOf(it.name) } }
+    /** Rebuilt whenever newer parsers come into use. */
+    private class Parsers(val generation: Int, val sources: Map<Long, ParserMangaSource>)
+    @Volatile private var parsers: Parsers? = null
+    private val parserSources: Map<Long, ParserMangaSource>
+        get() {
+            val now = ActiveParsers.generation
+            return (parsers?.takeIf { it.generation == now } ?: Parsers(now, ActiveParsers.sources.associateBy { idOf(it.name) }).also { parsers = it }).sources
+        }
 
-    private val fixed: List<SourceInfo> by lazy {
+    @Volatile private var known: Pair<Int, List<SourceInfo>>? = null
+    private val fixed: List<SourceInfo>
+        get() {
+            val now = ActiveParsers.generation
+            return known?.takeIf { it.first == now }?.second ?: list().also { known = now to it }
+        }
+
+    private fun list(): List<SourceInfo> {
         val own = builtin.records().map {
             val novel = it.engineType == BuiltinEngineType.NOVEL
             SourceInfo(
@@ -53,15 +68,12 @@ class Catalogs(
             SourceInfo(
                 id = id, name = s.title, lang = s.locale, adult = s.contentType == ContentType.HENTAI,
                 kind = s.contentType.name.lowercase().replace('_', ' ').replaceFirstChar(Char::uppercase),
-                broken = s.isBroken,
-            ) to s.contentType
-        }.filter { (info, type) ->
-            // Its novel parsers return pictures of text. The other families read novels properly.
-            type != ContentType.NOVEL && type != ContentType.BOOK && info.name.plain() !in taken
-        }.map { it.first }
+                broken = s.isBroken, novel = s.contentType == ContentType.NOVEL || s.contentType == ContentType.BOOK,
+            )
+        }.filter { it.name.plain() !in taken }
         // A broken entry disappears when the other family has a working one for the same site.
         val working = parsers.filterNot { it.broken }.mapTo(HashSet()) { it.name.plain() }
-        (extra.map { it.info } + own.filterNot { it.broken && it.name.plain() in working } + parsers)
+        return (extra.map { it.info } + own.filterNot { it.broken && it.name.plain() in working } + parsers)
             .map { if (it.lang == "en" && it.name in Tested) it.copy(tested = true) else it }
     }
 
@@ -70,7 +82,7 @@ class Catalogs(
     /** Grows and shrinks as extensions and plugins come and go. */
     val all: StateFlow<List<SourceInfo>> by lazy {
         scope.launch(Dispatchers.Default) {
-            combine(extensions.state, plugins.installed, revision) { state, scripts, _ -> state.installed to scripts }.collect { (apps, scripts) ->
+            combine(extensions.state, plugins.installed, revision, ActiveParsers.observe()) { state, scripts, _, _ -> state.installed to scripts }.collect { (apps, scripts) ->
                 val fromApps = apps.flatMap { app ->
                     app.sources.map { s ->
                         SourceInfo(
@@ -155,7 +167,7 @@ class Catalogs(
         val parser = parserSources[id]
         if (parser != null) {
             val info = info(id) ?: SourceInfo(id, parser.title, parser.locale, "Manga")
-            return live.getOrPut(id) { ParserCatalog(info, context, context.parser(parser)) }
+            return live.getOrPut(id) { ParserCatalog(info, context, context.parser(parser.name)) }
         }
         builtin.create(id)?.let { source ->
             val info = info(id) ?: SourceInfo(id, source.name, source.lang, "Manga", novel = source.isNovelSource)

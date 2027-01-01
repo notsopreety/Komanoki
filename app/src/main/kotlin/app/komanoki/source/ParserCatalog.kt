@@ -5,7 +5,18 @@ import app.komanoki.data.Manga
 import eu.kanade.tachiyomi.network.awaitSuccess
 import okhttp3.Request
 import okhttp3.Response
-import org.koitharu.kotatsu.parsers.MangaParser
+import org.koitharu.kotatsu.parsers.MangaParserAuthProvider
+import org.koitharu.kotatsu.parsers.config.ConfigKey
+import org.koitharu.kotatsu.parsers.exception.AuthRequiredException
+import org.koitharu.kotatsu.parsers.exception.TooManyRequestExceptions
+import app.komanoki.source.live.LiveMangaParser
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.koitharu.kotatsu.parsers.model.ContentRating
 import org.koitharu.kotatsu.parsers.model.MangaChapter
 import org.koitharu.kotatsu.parsers.model.MangaListFilter
@@ -19,7 +30,17 @@ import okhttp3.Interceptor
 import org.koitharu.kotatsu.parsers.model.Manga as RemoteManga
 
 /** A site served by the kotatsu-parsers library. */
-class ParserCatalog(override val info: SourceInfo, private val context: ParserContext, private val parser: MangaParser) : Catalog {
+class ParserCatalog(override val info: SourceInfo, private val context: ParserContext, private val parser: LiveMangaParser) : Catalog {
+    /** Settings of this site, shown by the app itself. */
+    val config = context.config(parser.source.name)
+    val addresses: List<String> get() = parser.configKeyDomain.presetValues.toList()
+    val address: String get() = parser.domain
+    val keys: List<ConfigKey<*>> get() = ArrayList<ConfigKey<*>>().also { parser.onCreateConfig(it) }
+    val login: MangaParserAuthProvider? get() = parser.authorizationProvider
+    private val moving = Mutex()
+    private var gaveUpAt = 0L
+
+    override val adjustable get() = true
     private var cached: Filters? = null
 
     override suspend fun filters(): Filters = cached ?: run {
@@ -40,12 +61,12 @@ class ParserCatalog(override val info: SourceInfo, private val context: ParserCo
             tags = query.genres.mapTo(LinkedHashSet()) { MangaTag(it.title, it.key, parser.source) },
             states = setOfNotNull(query.status?.state()),
         )
-        val items = parser.getList(seen, order, filter)
+        val items = mirrored({ it.isNotEmpty() || query.text.isNotEmpty() || seen > 0 }) { parser.getList(seen, order, filter) }
         return Found(items.map(::toRow), items.isNotEmpty())
     }
 
     override suspend fun details(row: Manga): Details {
-        val remote = parser.getDetails(row.toRemote())
+        val remote = mirrored { parser.getDetails(row.toRemote()) }
         return Details(
             toRow(remote).copy(id = row.id, cover = remote.largeCoverUrl ?: remote.coverUrl),
             // Parsers list the oldest chapter first.
@@ -59,13 +80,57 @@ class ParserCatalog(override val info: SourceInfo, private val context: ParserCo
         )
     }
 
-    override suspend fun pages(row: Manga, chapter: Chapter): List<PageRef> = parser.getPages(
+    override suspend fun pages(row: Manga, chapter: Chapter): List<PageRef> = mirrored({ it.isNotEmpty() }) { parser.getPages(chapter.toRemote()) }.map { PageRef(it.url) }
+
+    /** Text sources hand the whole chapter over as one page with an address that holds the text itself. */
+    override suspend fun text(row: Manga, chapter: Chapter): String {
+        val page = mirrored({ it.isNotEmpty() }) { parser.getPages(chapter.toRemote()) }.first()
+        val url = parser.getPageUrl(page)
+        if (!url.startsWith("data:text/html")) error("This source has no text")
+        val body = url.substringAfter(',')
+        return if (url.substringBefore(',').endsWith(";base64")) String(context.decodeBase64(body)) else java.net.URLDecoder.decode(body, "UTF-8")
+    }
+
+    private fun Chapter.toRemote() = let { chapter ->
         MangaChapter(
             id = chapter.url.hashCode().toLong(), title = chapter.name, number = chapter.number.coerceAtLeast(0f),
             volume = chapter.volume, url = chapter.url, scanlator = chapter.scanlator,
             uploadDate = chapter.uploadedAt, branch = chapter.branch, source = parser.source,
-        ),
-    ).map { PageRef(it.url) }
+        )
+    }
+
+    /**
+     * Runs [block]; when it fails or [good] says no, follows the site to where it moved and then tries its other known
+     * addresses. The first that works is kept.
+     */
+    private suspend fun <T> mirrored(good: (T) -> Boolean = { true }, block: suspend () -> T): T {
+        val from = parser.domain
+        val first = runCatching { block() }
+        first.exceptionOrNull()?.let { if (it is CancellationException || it is AuthRequiredException || it is TooManyRequestExceptions) throw it }
+        if (first.isSuccess && good(first.getOrThrow())) return first.getOrThrow()
+        return moving.withLock {
+            // Someone else may have found a better address while this waited.
+            if (parser.domain != from) return@withLock block()
+            if (System.currentTimeMillis() - gaveUpAt < 10 * 60_000) return@withLock first.getOrThrow()
+            val before = config.domain
+            for (host in (listOfNotNull(moved(from)) + addresses).distinct() - from) {
+                config.domain = host
+                val again = runCatching { withTimeoutOrNull(20_000) { block() } }
+                (again.exceptionOrNull() as? CancellationException)?.let { config.domain = before; throw it }
+                again.getOrNull()?.takeIf(good)?.let { return@withLock it }
+            }
+            config.domain = before
+            gaveUpAt = System.currentTimeMillis()
+            first.getOrThrow()
+        }
+    }
+
+    private suspend fun moved(host: String): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            context.httpClient.newBuilder().callTimeout(8, TimeUnit.SECONDS).build()
+                .newCall(Request.Builder().url("https://$host/").head().build()).execute().use { r -> r.request.url.host.takeIf { r.isSuccessful && it != host } }
+        }.getOrNull()
+    }
 
     override suspend fun related(row: Manga): List<Manga> =
         parser.getRelatedManga(row.toRemote()).map(::toRow).filter { it.url != row.url }
@@ -88,8 +153,8 @@ class ParserCatalog(override val info: SourceInfo, private val context: ParserCo
     override val rewritesImages: Boolean by lazy {
         // Parsers that unscramble images do it by overriding `intercept`.
         runCatching {
-            val method = parser.javaClass.getMethod("intercept", Interceptor.Chain::class.java)
-            method.declaringClass.name != BASE_PARSER
+            val method = parser.worker.javaClass.getMethod("intercept", Interceptor.Chain::class.java)
+            method.declaringClass.name !in BASE_PARSER
         }.getOrDefault(true)
     }
 
@@ -148,6 +213,7 @@ class ParserCatalog(override val info: SourceInfo, private val context: ParserCo
     }
 
     private companion object {
-        val BASE_PARSER: String = org.koitharu.kotatsu.parsers.core.AbstractMangaParser::class.java.name
+        /** The built-in base class may be renamed by the shrinker; the one in a downloaded bundle is not. */
+        val BASE_PARSER = setOf(org.koitharu.kotatsu.parsers.core.AbstractMangaParser::class.java.name, "org.koitharu.kotatsu.parsers.core.AbstractMangaParser")
     }
 }

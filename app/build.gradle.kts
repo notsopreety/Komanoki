@@ -27,6 +27,8 @@ android {
     // Without one they fall back to the debug key, which is fine for trying things out.
     val local = Properties().apply { rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use(::load) }
     // Client ids of trackers that only talk to registered apps. Empty means users enter their own.
+    // Source updates are only taken when signed with the private half of this key.
+    defaultConfig.buildConfigField("String", "SOURCES_KEY", "\"${providers.gradleProperty("komanoki.sourcesKey").orNull.orEmpty()}\"")
     defaultConfig.buildConfigField("String", "ANILIST_CLIENT", "\"${local.getProperty("komanoki.anilist").orEmpty()}\"")
     defaultConfig.buildConfigField("String", "MAL_CLIENT", "\"${local.getProperty("komanoki.mal").orEmpty()}\"")
     val signing = local.getProperty("komanoki.signing")?.let(::File)?.takeIf { it.exists() }

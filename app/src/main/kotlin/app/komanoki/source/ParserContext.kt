@@ -1,9 +1,13 @@
 package app.komanoki.source
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.util.Base64
+import app.komanoki.source.live.ActiveParsers
+import app.komanoki.source.live.LiveMangaParser
+import app.komanoki.source.live.ParserUpdates
 import eu.kanade.tachiyomi.network.NetworkHelper
 import okhttp3.Headers
 import okhttp3.Interceptor
@@ -18,9 +22,7 @@ import org.koitharu.kotatsu.parsers.MangaParser
 import org.koitharu.kotatsu.parsers.ParsersBundle
 import org.koitharu.kotatsu.parsers.bitmap.Bitmap
 import org.koitharu.kotatsu.parsers.bitmap.Rect
-import org.koitharu.kotatsu.parsers.config.ConfigKey
 import org.koitharu.kotatsu.parsers.config.MangaSourceConfig
-import org.koitharu.kotatsu.parsers.core.ParsersBundleImpl
 import org.koitharu.kotatsu.parsers.model.MangaSource
 import org.koitharu.kotatsu.parsers.model.ParserMangaSource
 import org.koitharu.kotatsu.parsers.webview.InterceptedRequest
@@ -29,15 +31,25 @@ import java.io.IOException
 import java.net.IDN
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /** What the parser library needs from its host: networking, a browser engine and bitmaps. */
-class ParserContext(app: Context, private val network: NetworkHelper) : MangaLoaderContext() {
+class ParserContext(
+    app: Context,
+    private val network: NetworkHelper,
+    private val prefs: SharedPreferences,
+    private val updates: ParserUpdates,
+) : MangaLoaderContext() {
     private val browser = HiddenBrowser(app)
-    private val live = ConcurrentHashMap<String, MangaParser>()
+    private val live = ConcurrentHashMap<String, LiveMangaParser>()
+    private val last = ConcurrentHashMap<String, AtomicLong>()
 
-    override val parsers: ParsersBundle get() = ParsersBundleImpl
+    override val parsers: ParsersBundle get() = ActiveParsers.bundle
 
-    fun parser(source: ParserMangaSource): MangaParser = live.getOrPut(source.name) { newParserInstance(source) }
+    /** Always the same object for a site; what works inside changes when newer parsers arrive. */
+    fun parser(name: String): LiveMangaParser = live.getOrPut(name) { LiveMangaParser(name, this, updates) }
+
+    fun config(name: String) = SourceConfig(prefs, name)
 
     override val httpClient: OkHttpClient by lazy {
         network.client.newBuilder().apply { interceptors().add(0, ParserHeaders()) }.build()
@@ -53,9 +65,7 @@ class ParserContext(app: Context, private val network: NetworkHelper) : MangaLoa
     override fun encodeBase64(data: ByteArray): String = Base64.encodeToString(data, Base64.NO_WRAP)
     override fun decodeBase64(data: String): ByteArray = Base64.decode(data, Base64.DEFAULT)
 
-    override fun getConfig(source: MangaSource) = object : MangaSourceConfig {
-        override fun <T> get(key: ConfigKey<T>): T = key.defaultValue
-    }
+    override fun getConfig(source: MangaSource): MangaSourceConfig = config(source.name)
 
     @Deprecated("Provide a base url")
     override suspend fun evaluateJs(script: String): String? = browser.evaluate("", script, 10_000)
@@ -106,7 +116,8 @@ class ParserContext(app: Context, private val network: NetworkHelper) : MangaLoa
         override fun intercept(chain: Interceptor.Chain): Response {
             val request = chain.request()
             val source = request.tag(MangaSource::class.java) as? ParserMangaSource ?: return chain.proceed(request)
-            val parser = parser(source)
+            val parser = parser(source.name)
+            pace(source.name)
             val headers = request.headers.newBuilder().addMissing(parser.getRequestHeaders())
             if (headers["Referer"] == null) headers["Referer"] = "https://${IDN.toASCII(parser.domain)}/"
             val prepared = request.newBuilder().headers(headers.build()).build()
@@ -118,6 +129,15 @@ class ParserContext(app: Context, private val network: NetworkHelper) : MangaLoa
                 // OkHttp only survives IOExceptions thrown from interceptors.
                 throw IOException(e.message ?: "The source could not prepare this request", e)
             }
+        }
+
+        /** Leaves a second and a half between requests to sites marked as slow. */
+        private fun pace(name: String) {
+            if (!config(name).slow) return
+            val next = last.getOrPut(name) { AtomicLong() }
+            val now = System.currentTimeMillis()
+            val mine = next.getAndUpdate { maxOf(it, now) + 1_500 }
+            if (mine > now) Thread.sleep((mine - now).coerceAtMost(15_000))
         }
 
         private fun Headers.Builder.addMissing(other: Headers) = apply {

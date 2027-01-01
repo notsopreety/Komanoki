@@ -38,6 +38,7 @@ import app.komanoki.source.Catalogs
 import app.komanoki.source.LocalCatalog
 import app.komanoki.source.ParserContext
 import app.komanoki.source.Query
+import app.komanoki.source.live.ParserUpdates
 import app.komanoki.track.Trackers
 import app.komanoki.work.Downloads
 import app.komanoki.work.Reports
@@ -81,8 +82,9 @@ class Container(private val app: Application) {
     val pendingStore = MutableStateFlow<String?>(null)
     val updater by lazy { Updater(app, settings) { network } }
     val catalogs by lazy {
-        Catalogs(prefs("sources"), BuiltinSourceManager(app), ParserContext(app, network), extensions, plugins, listOf(LocalCatalog(app, false), LocalCatalog(app, true)), scope)
+        Catalogs(prefs("sources"), BuiltinSourceManager(app), ParserContext(app, network, prefs("source_config"), parserUpdates), extensions, plugins, listOf(LocalCatalog(app, false), LocalCatalog(app, true)), scope)
     }
+    val parserUpdates by lazy { ParserUpdates(prefs("parser_updates"), app.noBackupFilesDir.resolve("parsers"), scope, settings, { net }, { network.client }) }
     val files by lazy { PageFiles(app) }
     val library by lazy { Library(db, catalogs, files) }
     val diskCache by lazy { buildDiskCache(app) }
@@ -139,6 +141,7 @@ class App : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         Reports.install(this)
         container = Container(this)
+        container.parserUpdates.start(this)
         // The extractors look these up through Injekt.
         Injekt.addSingleton<Application>(this)
         Injekt.addSingleton<Context>(this)

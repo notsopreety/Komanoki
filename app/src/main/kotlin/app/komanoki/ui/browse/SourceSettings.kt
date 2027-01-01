@@ -31,6 +31,18 @@ import androidx.preference.PreferenceManager
 import androidx.preference.TwoStatePreference
 import app.komanoki.LocalContainer
 import app.komanoki.R
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
+import app.komanoki.source.Catalog
+import app.komanoki.source.ParserCatalog
+import app.komanoki.source.SourceConfig
+import app.komanoki.ui.Go
+import app.komanoki.ui.WebKey
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.koitharu.kotatsu.parsers.config.ConfigKey
 import app.komanoki.ui.components.Ask
 import app.komanoki.ui.components.Line
 import app.komanoki.ui.components.Message
@@ -48,8 +60,11 @@ import kotlinx.coroutines.flow.map
 // Extensions fill in a PreferenceScreen, and this is the only way to make one without a preference fragment.
 @SuppressLint("RestrictedApi")
 @Composable
-fun SourceSettingsScreen(id: Long, back: () -> Unit) {
+fun SourceSettingsScreen(id: Long, go: Go) {
     val c = LocalContainer.current
+    val back = go.back
+    val catalog by produceState<Catalog?>(null, id) { value = withContext(Dispatchers.IO) { runCatching { c.library.source(id) }.getOrNull() } }
+    (catalog as? ParserCatalog)?.let { return SiteSettings(it, go) }
     val context = LocalContext.current
     val source by produceState<ConfigurableSource?>(null, id) { value = runCatching { c.library.source(id).configurable }.getOrNull() }
     val info = remember(id) { c.catalogs.info(id) }
@@ -101,6 +116,62 @@ fun SourceSettingsScreen(id: Long, back: () -> Unit) {
 private fun PreferenceGroup.flat(): List<Preference> = (0 until preferenceCount).flatMap { i ->
     val p = getPreference(i)
     if (p is PreferenceGroup) listOf(p) + p.flat() else listOf(p)
+}
+
+/** The settings every site of the parser library has, and the ones its parser asks for. */
+@Composable
+private fun SiteSettings(site: ParserCatalog, go: Go) {
+    val scope = rememberCoroutineScope()
+    val config = site.config
+    var version by remember { mutableIntStateOf(0) }
+    var picking by remember { mutableStateOf(false) }
+    var typing by remember { mutableStateOf(false) }
+    var servers by remember { mutableStateOf<ConfigKey.PreferredImageServer?>(null) }
+    val keys = remember(site) { runCatching { site.keys }.getOrDefault(emptyList()) }
+    val login = remember(site) { runCatching { site.login }.getOrNull() }
+    val resumed = LocalLifecycleOwner.current.lifecycle.currentStateAsState().value
+    // Asked again after coming back from the site's login page.
+    val user by produceState<String?>(null, site, resumed) {
+        value = withContext(Dispatchers.IO) { runCatching { login?.takeIf { it.isAuthorized() }?.let { l -> runCatching { l.getUsername() }.getOrDefault("Signed in") } }.getOrNull() }
+    }
+    SubPage(site.info.name, go.back) {
+        item(key = "t1") { SectionTitle("Address") }
+        item(key = "address") {
+            val now = version.let { site.address }
+            Line(now, 0, 2, R.drawable.ic_public, if (config.domain == null) "The usual one. Others are tried when it fails" else "Changed from ${site.addresses.first()}") { picking = true }
+        }
+        item(key = "open") { Line("Open website", 1, 2, R.drawable.ic_open_in_new, "Pass a check here if the site asks for one") { go.to(WebKey("https://${site.address}", site.info.id)) } }
+        if (login != null) {
+            item(key = "t2") { SectionTitle("Account") }
+            item(key = "login") { Line(user ?: "Sign in", 0, 1, R.drawable.ic_account_circle, if (user == null) "On the site's own page; some chapters need it" else "Tap to manage your account") { scope.launch { go.to(WebKey(login.authUrl, site.info.id)) } } }
+        }
+        val switches = keys.filter { it is ConfigKey.ShowSuspiciousContent || it is ConfigKey.SplitByTranslations }
+        val image = keys.filterIsInstance<ConfigKey.PreferredImageServer>().firstOrNull()
+        item(key = "t3") { SectionTitle("Loading") }
+        val n = 1 + switches.size + if (image != null) 1 else 0
+        item(key = "slow") { SwitchLine("Slow down", version.let { config.slow }, 0, n, R.drawable.ic_schedule, "Waits between requests, for sites that block fast readers") { config.slow = it; version++ } }
+        itemsIndexed(switches, key = { _, k -> k.key }) { i, k ->
+            @Suppress("UNCHECKED_CAST")
+            val on = version.let { config[k as ConfigKey<Boolean>] }
+            SwitchLine(if (k is ConfigKey.SplitByTranslations) "Separate translations" else "Show flagged titles", on, i + 1, n, if (k is ConfigKey.SplitByTranslations) R.drawable.ic_translate else R.drawable.ic_warning) { config.set(k.key, it); version++ }
+        }
+        if (image != null) item(key = "server") {
+            val now = version.let { config[image] }
+            Line("Image server", n - 1, n, R.drawable.ic_image, image.presetValues[now] ?: now ?: "Automatic") { servers = image }
+        }
+    }
+    if (picking) {
+        val list = site.addresses
+        Pick("Address", list + "Another address", setOf(list.indexOf(site.address)), false, { picking = false }) { picked ->
+            val i = picked.first()
+            if (i == list.size) typing = true else { config.domain = list[i].takeIf { i > 0 }; version++ }
+        }
+    }
+    if (typing) Ask("Another address", "For example ${site.addresses.first()}", body = "Use only an address you know belongs to this site.", close = { typing = false }) { text -> SourceConfig.host(text)?.let { config.domain = it; version++ } }
+    servers?.let { key ->
+        val options = key.presetValues.entries.toList()
+        Pick("Image server", options.map { it.value ?: "Automatic" }, setOf(options.indexOfFirst { it.key == config[key] }), false, { servers = null }) { picked -> config.set(key.key, options[picked.first()].key); version++ }
+    }
 }
 
 /** Choose from a list: one, which closes at once, or [many]. */
