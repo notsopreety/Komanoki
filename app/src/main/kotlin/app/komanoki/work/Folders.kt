@@ -30,6 +30,12 @@ class Folders(private val app: Context) {
 
     private fun clean(name: String) = name.replace(Regex("""[\\/:*?"<>|\u0000-\u001f]"""), " ").trim().trimEnd('.').take(100).ifEmpty { "Untitled" }
 
+    /** A new file in [folder], ready to be written. */
+    fun file(folder: String, name: String, type: String): Uri {
+        val tree = Uri.parse(folder)
+        return DocumentsContract.createDocument(resolver, DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)), type, name) ?: error("Could not write to your folder")
+    }
+
     /** Puts a copy of a finished chapter where other apps can read it. */
     suspend fun copy(folder: String, form: SaveAs, manga: Manga, chapter: Chapter, pages: List<File>, ending: (File) -> String) = withContext(Dispatchers.IO) {
         val tree = Uri.parse(folder)

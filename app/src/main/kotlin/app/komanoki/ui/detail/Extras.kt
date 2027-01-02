@@ -1,5 +1,8 @@
 package app.komanoki.ui.detail
 
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -130,7 +133,7 @@ fun LazyListScope.chapterGrid(chapters: List<Chapter>, perRow: Int, selected: Se
 private fun Modifier.combined(click: () -> Unit, long: () -> Unit) = combinedClickable(onClick = click, onLongClick = long, onLongClickLabel = "Select")
 
 /** Bookmarked pages, then the chapter the user is in at a glance. */
-fun LazyListScope.pages(marks: List<MarkItem>, pages: List<PageImage>?, chapter: Chapter?, error: String?, seed: Int?, perRow: Int, go: Go, unmark: (MarkItem) -> Unit, retry: () -> Unit) {
+fun LazyListScope.pages(picked: Set<Int>, pick: (Int) -> Unit, savePicked: () -> Unit, marks: List<MarkItem>, pages: List<PageImage>?, chapter: Chapter?, error: String?, seed: Int?, perRow: Int, go: Go, unmark: (MarkItem) -> Unit, retry: () -> Unit) {
     if (marks.isNotEmpty()) {
         item(key = "marks-title") { SectionTitle("Bookmarks") }
         val rows = marks.chunked(perRow)
@@ -145,7 +148,12 @@ fun LazyListScope.pages(marks: List<MarkItem>, pages: List<PageImage>?, chapter:
         if (marks.isEmpty()) item(key = "pages-none") { Message(R.drawable.ic_image, "No pages yet", "Once this title has chapters, the pages of the one you are in show up here.") }
         return
     }
-    item(key = "pages-title") { SectionTitle(chapter.name) }
+    item(key = "pages-title") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SectionTitle(chapter.name, Modifier.weight(1f))
+            if (picked.isNotEmpty()) FilledTonalButton(savePicked, shapes = ButtonDefaults.shapes()) { Text(if (picked.size == 1) "Save 1 page" else "Save ${picked.size} pages") }
+        }
+    }
     when {
         error != null -> item(key = "pages-error") { Message(R.drawable.ic_cloud_off, "Could not load the pages", error, action = "Try again", onAction = retry) }
         pages == null -> item(key = "pages-loading") { Box(Modifier.fillMaxWidth().height(160.dp), Alignment.Center) { LoadingIndicator() } }
@@ -155,7 +163,7 @@ fun LazyListScope.pages(marks: List<MarkItem>, pages: List<PageImage>?, chapter:
                 Row(Modifier.padding(vertical = 4.dp), Arrangement.spacedBy(10.dp)) {
                     rows[r].forEach { page ->
                         val context = LocalContext.current
-                        Column(Modifier.weight(1f).clip(MaterialTheme.shapes.large).clickable(onClickLabel = "Read from page ${page.index + 1}") { go.to(ReaderKey(chapter.id, seed, page.index)) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(Modifier.weight(1f).clip(MaterialTheme.shapes.large).background(if (page.index in picked) MaterialTheme.colorScheme.primaryContainer else Color.Transparent).combinedClickable(onClickLabel = if (picked.isEmpty()) "Read from page ${page.index + 1}" else "Select", onLongClickLabel = "Select", onLongClick = { pick(page.index) }) { if (picked.isEmpty()) go.to(ReaderKey(chapter.id, seed, page.index)) else pick(page.index) }, horizontalAlignment = Alignment.CenterHorizontally) {
                             Surface(Modifier.fillMaxWidth().aspectRatio(0.7f), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
                                 AsyncImage(remember(page) { ImageRequest.Builder(context).data(page).size(Size(240, 340)).build() }, null, contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
                             }

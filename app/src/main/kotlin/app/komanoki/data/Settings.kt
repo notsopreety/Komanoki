@@ -271,13 +271,82 @@ data class AppSettings(
     /** Shows what is being read through the Discord app. */
     val discord: Boolean = false,
     val discordPrivate: Boolean = false,
+    // Title pages
+    val backdrop: Float = 0.55f,
+    val backdropBlur: Int = 28,
+    val shortAbout: Boolean = true,
+    val detailTab: String = "Chapters",
+    val pagesTab: Boolean = true,
+    val similarTab: Boolean = true,
+    val readingTime: Boolean = true,
+    // Dock
+    val dockLabels: Boolean = true,
+    val dockHides: Boolean = false,
+    val continueButton: Boolean = true,
+    val recentShortcuts: Boolean = true,
+    val hints: Set<Hint> = Hint.entries.toSet(),
+    // More about the reader
+    val stripZoom: Boolean = true,
+    val fullscreen: Boolean = true,
+    val chapterPopup: Boolean = true,
+    val infoBarClear: Boolean = false,
+    /** Pages loaded ahead; 0 follows the connection. */
+    val pagesAhead: Int = 0,
+    /** Fewer colours per pixel, half the memory. */
+    val lowMemory: Boolean = false,
+    val zoomButtons: Boolean = false,
+    /** Arrow keys and taps mean the same in every mode. */
+    val fixedSides: Boolean = false,
+    val swapKeys: Boolean = false,
+    /** The reader gets a window of its own, so several can be open. */
+    val readerWindow: Boolean = false,
+    val eraseGesture: Boolean = false,
+    val speakButton: Boolean = true,
+    // More about checks and the connection
+    /** Also looks at titles that were read but not saved. */
+    val checkHistory: Boolean = false,
+    val suggestOnWifi: Boolean = false,
+    /** Tries the network even when Android says there is none. */
+    val ignoreOffline: Boolean = false,
+    val screenshots: Screenshots = Screenshots.Allowed,
+    val keepStats: Boolean = true,
+    /** Where single pages go; empty is the gallery. */
+    val pageFolder: String = "",
+    val askPageFolder: Boolean = false,
+    val sourceGrid: Boolean = false,
+    /** Titles kept at the top of the library, as "source|address". */
+    val pinned: Set<String> = emptySet(),
+    /** Fetches the chapter a title would open with as soon as its page is open. */
+    val fetchEarly: FetchEarly = FetchEarly.Wifi,
+    /** Saved chapters that were read go by themselves at every start. */
+    val sweepRead: Boolean = false,
     // You
     val name: String = "",
     val picture: String = "",
 )
 
+/** When Android may take pictures of the app's screen. */
+enum class Screenshots(val label: String) { Allowed("Always"), NotAdult("Not of adult titles"), NotSecret("Not while incognito"), Never("Never") }
+
+enum class FetchEarly(val label: String) { Never("Never"), Wifi("On Wi-Fi"), Always("Always") }
+
+val Manga.pinKey get() = "$source|$url"
+
+/** What typing in the search field may bring up. */
+enum class Hint(val label: String) { Recent("Recent searches"), Names("Titles, authors and genres"), Sources("Sources") }
+
+fun AppSettings.hidesScreen(m: Manga?) = when (screenshots) {
+    Screenshots.Allowed -> false
+    Screenshots.NotAdult -> m?.adult == true
+    Screenshots.NotSecret -> incognito || (m != null && secret(m))
+    Screenshots.Never -> true
+}
+
+/** Titles read without a trace until the app closes. */
+object Secret { val titles: MutableSet<Long> = java.util.concurrent.ConcurrentHashMap.newKeySet() }
+
 /** True when reading [m] should leave no trace. */
-fun AppSettings.secret(m: Manga) = incognito || (adultIncognito && m.adult)
+fun AppSettings.secret(m: Manga) = incognito || m.id in Secret.titles || (adultIncognito && m.adult)
 
 /** Small synchronous store, so the very first frame already has the right theme. */
 class Settings(private val prefs: SharedPreferences) {
@@ -297,7 +366,7 @@ class Settings(private val prefs: SharedPreferences) {
         val s = Format.decodeFromString(AppSettings.serializer(), text)
         update {
             s.copy(
-                appLock = appLock, updateCheckedAt = updateCheckedAt, welcomed = true, picture = picture, syncFolder = syncFolder, syncedAt = syncedAt, backupFolder = backupFolder, backupAt = backupAt,
+                appLock = appLock, updateCheckedAt = updateCheckedAt, welcomed = true, picture = picture, syncFolder = syncFolder, syncedAt = syncedAt, backupFolder = backupFolder, backupAt = backupAt, pageFolder = pageFolder,
                 copyFolder = copyFolder, watched = watched, proxyKind = proxyKind, proxyHost = proxyHost, proxyPort = proxyPort, proxyUser = proxyUser,
             )
         }

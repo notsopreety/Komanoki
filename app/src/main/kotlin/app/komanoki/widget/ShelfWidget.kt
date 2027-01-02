@@ -108,13 +108,27 @@ private suspend fun Context.cover(m: Manga, width: Int, height: Int): Bitmap? {
 private fun Context.title(id: Long) = Intent(this, MainActivity::class.java).setAction("title.$id").putExtra(MainActivity.TITLE, id)
 
 /** The titles read last, when the launcher icon is held down. */
+/** Asks the launcher for an icon that opens [link] of the app. */
+fun pinIcon(context: Context, id: String, name: String, picture: Bitmap?, intent: Intent): Boolean {
+    if (!ShortcutManagerCompat.isRequestPinShortcutSupported(context)) return false
+    val icon = if (picture != null) IconCompat.createWithAdaptiveBitmap(picture) else IconCompat.createWithResource(context, app.komanoki.R.mipmap.ic_launcher)
+    return ShortcutManagerCompat.requestPinShortcut(context, ShortcutInfoCompat.Builder(context, id).setShortLabel(name.take(24)).setIntent(intent).setIcon(icon).build(), null)
+}
+
+suspend fun pinTitle(context: Context, m: Manga): Boolean = pinIcon(context, "pin-${m.id}", m.title, context.square(m), context.title(m.id))
+
+fun pinSource(context: Context, id: Long, name: String): Boolean =
+    pinIcon(context, "source-$id", name, null, Intent(context, MainActivity::class.java).setAction(Intent.ACTION_MAIN).putExtra(MainActivity.SOURCE, id))
+
+private suspend fun Context.square(m: Manga): Bitmap? = cover(m, 216, 216)?.let { b -> val side = minOf(b.width, b.height); Bitmap.createScaledBitmap(Bitmap.createBitmap(b, (b.width - side) / 2, 0, side, side), 216, 216, true) }
+
 internal suspend fun shortcuts(context: Context) {
     val c = (context.applicationContext as App).container
     val s = c.settings.state.value
-    if (s.appLock || s.hideInRecents || s.incognito) return ShortcutManagerCompat.removeAllDynamicShortcuts(context)
+    if (!s.recentShortcuts || s.appLock || s.hideInRecents || s.incognito) return ShortcutManagerCompat.removeAllDynamicShortcuts(context)
     val list = c.db.manga().reading(8).first().map { it.manga }.filterNot { s.adultQuiet && it.adult }.take(2)
     ShortcutManagerCompat.setDynamicShortcuts(context, list.mapIndexed { i, m ->
-        val square = context.cover(m, 216, 216)?.let { b -> val side = minOf(b.width, b.height); Bitmap.createScaledBitmap(Bitmap.createBitmap(b, (b.width - side) / 2, 0, side, side), 216, 216, true) }
+        val square = context.square(m)
         ShortcutInfoCompat.Builder(context, "title-${m.id}").setShortLabel(m.title.take(24)).setRank(i).setIntent(context.title(m.id))
             .apply { if (square != null) setIcon(IconCompat.createWithAdaptiveBitmap(square)) }.build()
     })

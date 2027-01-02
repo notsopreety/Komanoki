@@ -9,9 +9,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 
 /** Connection state, and a running estimate of how fast images actually arrive. */
-class Net(context: Context) {
+class Net(context: Context, private val always: () -> Boolean = { false }) {
     private val manager = context.getSystemService(ConnectivityManager::class.java)
-    private val _online = MutableStateFlow(manager.activeNetwork != null)
+    private val _online = MutableStateFlow(always() || manager.activeNetwork != null)
     val online = _online.asStateFlow()
 
     private var active = 0
@@ -31,15 +31,18 @@ class Net(context: Context) {
     init {
         manager.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                _online.value = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                _online.value = always() || caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             }
 
             override fun onLost(network: Network) {
-                _online.value = false
+                _online.value = always()
                 speed = 0
             }
         })
     }
+
+    /** After the user changed whether Android's word counts. */
+    fun recheck() { _online.value = always() || manager.activeNetwork != null }
 
     suspend fun awaitOnline() {
         online.first { it }

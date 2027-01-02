@@ -16,6 +16,7 @@
     <queries>
         <package android:name="com.discord" />
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+        <intent><action android:name="android.speech.action.RECOGNIZE_SPEECH" /></intent>
     </queries>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
@@ -101,6 +102,12 @@
             </intent-filter>
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
+        <activity
+            android:name=".ui.ReaderWindow"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|density"
+            android:documentLaunchMode="always"
+            android:exported="false"
+            android:resizeableActivity="true" />
         <receiver android:name=".work.PauseReceiver" android:exported="false" />
         <service android:name=".novel.NarratorService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
         <receiver android:name=".widget.ShelfWidgetReceiver" android:exported="true" android:label="@string/widget_shelf">

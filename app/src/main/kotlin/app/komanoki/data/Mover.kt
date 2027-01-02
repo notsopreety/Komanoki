@@ -22,11 +22,17 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.put
 import uy.kohesive.injekt.api.get
 
+enum class MoveOrder(val label: String) { Mine("My source order"), Newest("Newest chapter"), Most("Most chapters"), Closest("Closest count") }
+
 /** What moves along when a title changes its source. */
 @Serializable
 data class MoveOptions(
     val chapters: Boolean = true, val shelves: Boolean = true, val tracking: Boolean = true, val notes: Boolean = true,
-    val downloads: Boolean = false, val keepOld: Boolean = false, val preferMore: Boolean = false,
+    val downloads: Boolean = false, val keepOld: Boolean = false, val order: MoveOrder = MoveOrder.Mine,
+    /** Only sources in the language of the one it comes from. */
+    val sameLanguage: Boolean = false,
+    /** Only sources of the same kind, such as manhwa. */
+    val sameKind: Boolean = false,
 )
 
 data class Candidate(val manga: Manga, val sourceName: String, val chapters: Int, val newest: Float)
@@ -34,10 +40,12 @@ data class Candidate(val manga: Manga, val sourceName: String, val chapters: Int
 /** Finds a title in other sources and carries the user's progress over. */
 class Mover(private val c: Container) {
     /** Searches [sources] and returns the best match of each that has one, best first. */
-    suspend fun find(row: Manga, sources: List<SourceInfo>, preferMore: Boolean): List<Candidate> = coroutineScope {
+    suspend fun find(row: Manga, sources: List<SourceInfo>, o: MoveOptions): List<Candidate> = coroutineScope {
+        val from = c.catalogs.info(row.source)
+        val count = c.db.chapters().list(row.id).size
         val names = (listOf(row.title) + row.altTitles?.lines().orEmpty()).filter { it.isNotBlank() }
         val gate = Semaphore(4)
-        val found = sources.filter { it.id != row.source && it.novel == row.novel }.map { source ->
+        val found = sources.filter { it.id != row.source && it.novel == row.novel && (!o.sameLanguage || from == null || it.lang.equals(from.lang, true)) && (!o.sameKind || from?.kind == null || it.kind == from.kind) }.map { source ->
             async {
                 gate.withPermit {
                     runCatching {
@@ -54,7 +62,12 @@ class Mover(private val c: Container) {
             }
         }.awaitAll().filterNotNull()
         val rank = sources.map { it.id }
-        if (preferMore) found.sortedByDescending { it.newest } else found.sortedBy { rank.indexOf(it.manga.source) }
+        when (o.order) {
+            MoveOrder.Mine -> found.sortedBy { rank.indexOf(it.manga.source) }
+            MoveOrder.Newest -> found.sortedByDescending { it.newest }
+            MoveOrder.Most -> found.sortedByDescending { it.chapters }
+            MoveOrder.Closest -> found.sortedBy { kotlin.math.abs(it.chapters - count) }
+        }
     }
 
     suspend fun move(from: Manga, to: Manga, o: MoveOptions) = withContext(Dispatchers.IO) {

@@ -1,5 +1,6 @@
 package app.komanoki.ui.marks
 
+import app.komanoki.ui.NovelKey
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -102,10 +103,11 @@ fun MarksScreen(go: Go) {
 @Composable
 fun MarkTile(m: MarkItem, go: Go, modifier: Modifier = Modifier, remove: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
-    Column(modifier.clip(MaterialTheme.shapes.large).combinedClickable(onLongClickLabel = "More", onLongClick = { menu = true }, onClickLabel = "Read from here") { go.to(ReaderKey(m.mark.chapterId, m.manga.seed, m.mark.page)) }) {
-        PageThumb(m, Modifier.fillMaxWidth().aspectRatio(0.7f).clip(MaterialTheme.shapes.large))
+    Column(modifier.clip(MaterialTheme.shapes.large).combinedClickable(onLongClickLabel = "More", onLongClick = { menu = true }, onClickLabel = "Read from here") { go.to(if (m.manga.novel) NovelKey(m.mark.chapterId, m.manga.seed, m.mark.page) else ReaderKey(m.mark.chapterId, m.manga.seed, m.mark.page)) }) {
+        if (m.manga.novel) Box(Modifier.fillMaxWidth().aspectRatio(0.7f).clip(MaterialTheme.shapes.large)) { app.komanoki.ui.components.CoverImage(m.manga, Modifier.fillMaxSize()) }
+        else PageThumb(m, Modifier.fillMaxWidth().aspectRatio(0.7f).clip(MaterialTheme.shapes.large))
         Text(m.chapterName, Modifier.padding(4.dp, 6.dp, 4.dp, 0.dp), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text("Page ${m.mark.page + 1}", Modifier.padding(4.dp, 0.dp, 4.dp, 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(if (m.manga.novel) "${(m.mark.page + 1) * 100 / m.pageCount.coerceAtLeast(m.mark.page + 1)} % in" else "Page ${m.mark.page + 1}", Modifier.padding(4.dp, 0.dp, 4.dp, 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         DropdownMenu(menu, { menu = false }) { DropdownMenuItem({ Text("Remove bookmark") }, { menu = false; remove() }, leadingIcon = { Symbol(R.drawable.ic_delete) }) }
     }
 }

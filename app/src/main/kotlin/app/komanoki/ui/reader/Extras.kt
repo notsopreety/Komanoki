@@ -1,5 +1,15 @@
 package app.komanoki.ui.reader
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.runtime.rememberCoroutineScope
+import app.komanoki.ui.theme.LocalSettings
+import kotlinx.coroutines.launch
 import android.content.Context
 import android.os.BatteryManager
 import android.text.format.DateFormat
@@ -81,13 +91,47 @@ fun InfoBar(vm: ReaderViewModel, modifier: Modifier) {
     }
     val part = vm.part ?: return
     val page = (vm.current?.index ?: 0) + 1
-    Row(modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.55f)).padding(16.dp, 3.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().background(Color.Black.copy(alpha = if (LocalSettings.current.infoBarClear) 0f else 0.55f)).padding(16.dp, 3.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         val style = MaterialTheme.typography.labelSmall
         Text(part.chapter.name, Modifier.weight(1f), Color.White, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text("$page / ${part.pages.size}", color = Color.White, style = style)
         Text("${page * 100 / part.pages.size.coerceAtLeast(1)} %", color = Color.White, style = style)
         Text(now.first, color = Color.White, style = style)
         if (now.second in 1..100) Text("${now.second} %", Modifier.semantics { contentDescription = "Battery ${now.second} percent" }, Color.White, style = style)
+    }
+}
+
+/** Names the chapter for a moment when another one begins. */
+@Composable
+fun ChapterPopup(vm: ReaderViewModel, hidden: Boolean, modifier: Modifier) {
+    val now = vm.part?.chapter
+    var last by remember { mutableStateOf(now?.id) }
+    var show by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(now?.id) {
+        if (now != null && last != null && last != now.id) {
+            show = now.name
+            last = now.id
+            delay(2_200)
+            show = null
+        } else if (now != null) last = now.id
+    }
+    val text = remember { mutableStateOf("") }
+    show?.let { text.value = it }
+    AnimatedVisibility(show != null && !hidden, modifier, enter = fadeIn() + scaleIn(initialScale = 0.9f), exit = fadeOut()) {
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.inverseSurface, contentColor = MaterialTheme.colorScheme.inverseOnSurface) {
+            Text(text.value, Modifier.padding(20.dp, 10.dp), style = MaterialTheme.typography.titleSmallEmphasized, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** Zooming with one thumb. */
+@Composable
+fun ZoomButtons(target: ZoomTarget, modifier: Modifier) {
+    val scope = rememberCoroutineScope()
+    val state = target.state ?: return
+    Column(modifier, Arrangement.spacedBy(8.dp)) {
+        FilledTonalIconButton({ scope.launch { state.zoomBy(1.5f) } }, shapes = IconButtonDefaults.shapes()) { Symbol(R.drawable.ic_add, "Zoom in") }
+        FilledTonalIconButton({ scope.launch { state.zoomBy(1 / 1.5f) } }, shapes = IconButtonDefaults.shapes()) { Symbol(R.drawable.ic_remove, "Zoom out") }
     }
 }
 

@@ -74,21 +74,34 @@ suspend fun writeEpub(c: Container, manga: Manga, chapters: List<Chapter>, targe
     }
 }
 
+/** Every chapter one after the other, without any formatting. */
+suspend fun writeText(c: Container, manga: Manga, chapters: List<Chapter>, target: Uri, app: Context, onProgress: (Float) -> Unit) = withContext(Dispatchers.IO) {
+    (app.contentResolver.openOutputStream(target, "wt") ?: error("Could not write to that file")).bufferedWriter().use { out ->
+        out.write(manga.title + "\n")
+        manga.author?.let { out.write(it + "\n") }
+        chapters.forEachIndexed { i, chapter ->
+            out.write("\n\n" + chapter.name + "\n\n")
+            blocksOf(c.library.text(manga, chapter)) { it }.forEach { b -> if (b is Block.Words) out.write(b.text.text + "\n\n") }
+            onProgress((i + 1f) / chapters.size)
+        }
+    }
+}
+
 private fun x(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
 @Composable
-fun EpubSheet(manga: Manga, all: List<Chapter>, close: () -> Unit) {
+fun EpubSheet(manga: Manga, all: List<Chapter>, plain: Boolean = false, close: () -> Unit) {
     val c = LocalContainer.current
     val context = LocalContext.current.applicationContext
     var picked by remember { mutableStateOf<List<Chapter>?>(null) }
     var progress by remember { mutableStateOf<Float?>(null) }
     var result by remember { mutableStateOf<String?>(null) }
-    val target = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/epub+zip")) { uri ->
+    val target = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(if (plain) "text/plain" else "application/epub+zip")) { uri ->
         val list = picked
         if (uri != null && list != null) {
             progress = 0f
             c.scope.launch {
-                result = try { writeEpub(c, manga, list, uri, context) { progress = it }; "Done" } catch (e: Exception) { e.friendly() }
+                result = try { if (plain) writeText(c, manga, list, uri, context) { progress = it } else writeEpub(c, manga, list, uri, context) { progress = it }; "Done" } catch (e: Exception) { e.friendly() }
                 progress = null
             }
         }
@@ -97,13 +110,13 @@ fun EpubSheet(manga: Manga, all: List<Chapter>, close: () -> Unit) {
     val options = listOf("Saved chapters" to ordered.filter { it.downloaded }, "Unread chapters" to ordered.filterNot { it.read }, "Every chapter" to ordered)
     ModalBottomSheet(close) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
-            Text("Export as EPUB", Modifier.padding(8.dp), style = MaterialTheme.typography.headlineSmallEmphasized)
+            Text(if (plain) "Save as plain text" else "Export as EPUB", Modifier.padding(8.dp), style = MaterialTheme.typography.headlineSmallEmphasized)
             progress?.let { p -> LinearWavyProgressIndicator({ p }, Modifier.fillMaxWidth().padding(8.dp)) }
             result?.let { Text(it, Modifier.padding(8.dp)) }
             options.forEachIndexed { i, (name, list) ->
                 Line(name, i, options.size, R.drawable.ic_upload_file, if (list.size == 1) "1 chapter" else "${list.size} chapters", enabled = list.isNotEmpty() && progress == null) {
                     picked = list
-                    target.launch(manga.title.replace(Regex("[\\\\/:*?\"<>|]"), " ").take(80) + ".epub")
+                    target.launch(manga.title.replace(Regex("[\\\\/:*?\"<>|]"), " ").take(80) + if (plain) ".txt" else ".epub")
                 }
             }
         }

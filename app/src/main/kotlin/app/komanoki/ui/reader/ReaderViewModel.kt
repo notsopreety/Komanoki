@@ -144,6 +144,17 @@ class ReaderViewModel(
         return true
     }
 
+    /** Brings [page] back, and with it whatever looks the same. */
+    suspend fun unhide(page: ReaderPage) {
+        val source = ui.value.manga?.source ?: return
+        val print = c.images.fingerprint(page.image) ?: return
+        val gone = hidden.filter { samePicture(it, print) }
+        c.db.marks().unhide(source, gone)
+        hidden = hidden - gone.toSet()
+        flow().forEach { if (it.state is PageState.Hidden) it.state = PageState.Waiting }
+        pump()
+    }
+
     init {
         saved.get<Long>("chapter").let { old -> if (old == null) open(initialChapter, page = initialPage) else open(old) }
         // Pages that gave up while offline start again by themselves.
@@ -276,6 +287,7 @@ class ReaderViewModel(
 
     /** A slow line gets a deeper buffer and fewer parallel transfers, so whole pages finish sooner. */
     private fun ahead() = when {
+        c.settings.state.value.pagesAhead > 0 -> c.settings.state.value.pagesAhead
         c.net.metered && c.settings.state.value.lightAhead -> 3
         c.net.slow -> 12
         c.net.metered -> if (c.settings.state.value.lightAhead) 3 else 6
@@ -379,7 +391,7 @@ class ReaderViewModel(
         val manga = ui.value.manga ?: return
         val row = Session(mangaId = manga.id, startedAt = sitting, seconds = sittingSeconds, pages = sittingPages, strip = ui.value.mode == ReaderMode.LongStrip)
         sitting = System.currentTimeMillis(); sittingPages = 0; sittingSeconds = 0
-        if (row.seconds >= 5 && !c.settings.state.value.secret(manga)) c.scope.launch { c.db.taste().add(row) }
+        if (row.seconds >= 5 && c.settings.state.value.keepStats && !c.settings.state.value.secret(manga)) c.scope.launch { c.db.taste().add(row) }
     }
 
     private fun save() {
@@ -400,7 +412,7 @@ class ReaderViewModel(
             val was = chapterDao.get(part.chapter.id)?.read == true
             chapterDao.saveProgress(part.chapter.id, index, part.pages.size, finished, now)
             if (finished && !was) c.finished(part.chapter)
-            if (pages > 0 || time > 0) c.db.stats().add(java.time.LocalDate.now().toEpochDay(), pages, time)
+            if (c.settings.state.value.keepStats && (pages > 0 || time > 0)) c.db.stats().add(java.time.LocalDate.now().toEpochDay(), pages, time)
         }
     }
 

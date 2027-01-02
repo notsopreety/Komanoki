@@ -1,5 +1,8 @@
 package app.komanoki.ui.browse
 
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
+import app.komanoki.widget.pinSource
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.clickable
@@ -162,6 +165,7 @@ class SourceViewModel(private val c: Container, private val id: Long, text: Stri
         apply(Query(ui.value.query.sort))
     }
 
+    fun rename(old: SavedSearch, name: String) = c.settings.update { copy(searches = searches.map { if (it == old) it.copy(name = name) else it }) }
     fun save(name: String) = c.settings.update { copy(searches = searches.filterNot { it.source == id && it.name == name } + ui.value.query.save(id, name)) }
 
     fun open(search: SavedSearch) = viewModelScope.launch {
@@ -210,7 +214,10 @@ fun SourceScreen(id: Long, text: String, genre: String, go: Go) {
     var sheet by remember { mutableStateOf(false) }
     var find by rememberSaveable { mutableStateOf(text) }
     var menu by remember { mutableStateOf(false) }
+    val context = LocalContext.current
     var naming by remember { mutableStateOf(false) }
+    var choosing by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf<SavedSearch?>(null) }
     val saved = LocalSettings.current.searches.filter { it.source == id }
     LaunchedEffect(grid) {
         snapshotFlow { grid.layoutInfo.let { it.totalItemsCount - (it.visibleItemsInfo.lastOrNull()?.index ?: 0) } }
@@ -231,6 +238,8 @@ fun SourceScreen(id: Long, text: String, genre: String, go: Go) {
                             Tool(R.drawable.ic_more_vert, "More") { menu = true }
                             DropdownMenu(menu, { menu = false }) {
                                 if (ui.query.filtered || ui.query.text.isNotEmpty()) DropdownMenuItem({ Text("Save this search") }, { menu = false; naming = true }, leadingIcon = { Symbol(R.drawable.ic_bookmark) })
+                                if (saved.isNotEmpty()) DropdownMenuItem({ Text("Rename a saved search") }, { menu = false; if (saved.size == 1) renaming = saved[0] else choosing = true }, leadingIcon = { Symbol(R.drawable.ic_edit) })
+                                DropdownMenuItem({ Text("Put on home screen") }, { menu = false; if (!pinSource(context, id, c.catalogs.info(id)?.name ?: "Source")) Toast.makeText(context, "Your launcher does not take icons", Toast.LENGTH_SHORT).show() }, leadingIcon = { Symbol(R.drawable.ic_home) })
                                 DropdownMenuItem({ Text("Open in browser") }, { menu = false; scope.launch { siteOf(c, id)?.let { go.to(WebKey(it, id)) } } }, leadingIcon = { Symbol(R.drawable.ic_public) })
                                 if (ui.adjustable) DropdownMenuItem({ Text("Source settings") }, { menu = false; go.to(SourceSettingsKey(id)) }, leadingIcon = { Symbol(R.drawable.ic_tune) })
                                 DropdownMenuItem({ Text("Random title") }, { menu = false; ui.items.randomOrNull()?.let { go.open(it, "source") } }, leadingIcon = { Symbol(R.drawable.ic_bolt) })
@@ -266,6 +275,8 @@ fun SourceScreen(id: Long, text: String, genre: String, go: Go) {
             }
         }
     }
+    if (choosing) Pick("Rename which one?", saved.map { it.name }, emptySet(), false, { choosing = false }) { renaming = saved.getOrNull(it.first()) }
+    renaming?.let { old -> Ask("Rename", "Name", old.name, close = { renaming = null }) { if (it.isNotBlank()) vm.rename(old, it.trim()) } }
     if (naming) Ask("Save this search", "Name", ui.query.text, close = { naming = false }) { vm.save(it.trim()) }
     if (sheet) {
         val native = ui.filters.native

@@ -81,6 +81,7 @@ fun DownloadsScreen(go: Go) {
     val size = sizes.values.sum()
     val trouble by c.downloads.copyTrouble.collectAsStateWithLifecycle()
     var sweep by remember { mutableStateOf(false) }
+    var cancel by remember { mutableStateOf(false) }
 
     Page(
         topBar = {
@@ -92,6 +93,7 @@ fun DownloadsScreen(go: Go) {
                 actions = {
                     if (!saved.isNullOrEmpty()) Tool(R.drawable.ic_delete_sweep, "Delete chapters you have read") { sweep = true }
                     if (!queue.isNullOrEmpty()) {
+                        Tool(R.drawable.ic_close, "Cancel all") { cancel = true }
                         val stopped = paused || queue!!.all { it.download.state == DownloadState.Failed }
                         IconButton(
                             onClick = { if (stopped) scope.launch { c.downloads.resume() } else c.downloads.pause() },
@@ -186,6 +188,7 @@ fun DownloadsScreen(go: Go) {
             }
         }
     }
+    if (cancel) Confirm("Cancel all downloads?", "The queue is emptied. Chapters already saved stay.", "Cancel all", R.drawable.ic_close, { cancel = false }) { c.scope.launch { c.downloads.cancelAll() } }
     if (sweep) Confirm("Delete chapters you have read?", "Saved chapters you finished leave this device. Bookmarked ones stay, and you can download them again.", "Delete", R.drawable.ic_delete_sweep, { sweep = false }) { scope.launch { c.downloads.deleteFinished() } }
     delete?.let { title ->
         AlertDialog(

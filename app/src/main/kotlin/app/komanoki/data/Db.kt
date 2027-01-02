@@ -296,6 +296,12 @@ interface MangaDao {
     )
     fun reading(limit: Int): Flow<List<ReadingItem>>
 
+    @Query("SELECT * FROM manga WHERE id IN (SELECT mangaId FROM track)")
+    fun tracked(): Flow<List<Manga>>
+
+    @Query("SELECT * FROM manga WHERE inLibrary = 0 AND lastReadAt > :since")
+    suspend fun readLately(since: Long): List<Manga>
+
     @Query("SELECT * FROM manga WHERE inLibrary = 1 OR lastReadAt > 0")
     suspend fun worthKeeping(): List<Manga>
 
@@ -481,7 +487,7 @@ interface ChapterDao {
 
     @Query(
         """SELECT c.*, $MANGA_COLUMNS FROM chapter c JOIN manga m ON m.id = c.mangaId
-        WHERE m.inLibrary = 1 AND c.foundAt > 0 ORDER BY c.foundAt DESC, c.position LIMIT :limit""",
+        WHERE (m.inLibrary = 1 OR m.newChapters > 0) AND c.foundAt > 0 ORDER BY c.foundAt DESC, c.position LIMIT :limit""",
     )
     fun updates(limit: Int): Flow<List<UpdateItem>>
 
@@ -689,6 +695,9 @@ interface MarkDao {
 
     @Query("DELETE FROM hidden_page WHERE source = :source")
     suspend fun unhide(source: Long)
+
+    @Query("DELETE FROM hidden_page WHERE source = :source AND print IN (:prints)")
+    suspend fun unhide(source: Long, prints: List<Long>)
 
     @Query("DELETE FROM hidden_page")
     suspend fun unhideAll()

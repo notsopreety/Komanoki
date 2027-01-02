@@ -1,5 +1,6 @@
 package app.komanoki.ui.components
 
+import app.komanoki.ui.theme.LocalSettings
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.TextStyle
@@ -236,14 +237,16 @@ fun SearchField(text: String, onText: (String) -> Unit, hint: String, modifier: 
 @Composable
 fun Backdrop(manga: Manga?, modifier: Modifier = Modifier) {
     val surface = MaterialTheme.colorScheme.surface
+    val s = LocalSettings.current
+    if (s.backdrop <= 0f) return
     Crossfade(manga, modifier, animationSpec = MaterialTheme.motionScheme.slowEffectsSpec(), label = "backdrop") { m ->
         Box(Modifier.fillMaxSize()) {
             if (m?.cover != null) {
                 val context = LocalContext.current
-                val request = remember(m.cover) {
-                    ImageRequest.Builder(context).data(Cover(m.source, m.cover)).size(if (Build.VERSION.SDK_INT >= 31) 160 else 24).crossfade(true).build()
+                val request = remember(m.cover, s.backdropBlur < 8) {
+                    ImageRequest.Builder(context).data(Cover(m.source, m.cover)).size(if (s.backdropBlur < 8) 720 else if (Build.VERSION.SDK_INT >= 31) 160 else 24).crossfade(true).build()
                 }
-                AsyncImage(request, null, Modifier.fillMaxSize().blur(28.dp), contentScale = ContentScale.Crop, alpha = 0.55f)
+                AsyncImage(request, null, Modifier.fillMaxSize().blur(s.backdropBlur.dp), contentScale = ContentScale.Crop, alpha = s.backdrop)
             }
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to surface.copy(alpha = 0.25f), 0.6f to surface.copy(alpha = 0.6f), 1f to surface)))
         }

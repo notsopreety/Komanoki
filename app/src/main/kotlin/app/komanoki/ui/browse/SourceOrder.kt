@@ -1,5 +1,6 @@
 package app.komanoki.ui.browse
 
+import app.komanoki.ui.components.SwitchLine
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -54,6 +55,7 @@ fun SourceOrder(close: () -> Unit) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp), Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
             SectionTitle("Order")
             ChoiceStrip(SourceSort.entries, s.sourceSort, { v -> c.settings.update { copy(sourceSort = v) } }, { it.label })
+            SwitchLine("Show as tiles", s.sourceGrid, icon = R.drawable.ic_view_day, body = "Hold a source to put it on your home screen") { v -> c.settings.update { copy(sourceGrid = v) } }
             SectionTitle("Source sets")
             Text("Keep the sources you use now under a name, such as Novels only or Travel, and switch with one tap.", Modifier.padding(8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             val now = enabled.mapTo(HashSet()) { it.id }

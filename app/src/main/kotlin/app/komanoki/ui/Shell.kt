@@ -1,5 +1,9 @@
 package app.komanoki.ui
 
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.geometry.Offset
 import kotlinx.coroutines.delay
 import app.komanoki.ui.theme.LocalSettings
 import androidx.compose.ui.platform.LocalContext
@@ -136,6 +140,8 @@ import uy.kohesive.injekt.api.get
 @Serializable data object NewsKey : NavKey
 @Serializable data object TrackersKey : NavKey
 @Serializable data object DuplicatesKey : NavKey
+@Serializable data object TrackedKey : NavKey
+@Serializable data object ChangesKey : NavKey
 @Serializable data class SettingsPageKey(val page: String) : NavKey
 @Serializable data class SourceKey(val id: Long, val query: String = "", val genre: String = "") : NavKey
 /** [source] and [manga] say where the genre was tapped; 0 looks in every source. */
@@ -156,7 +162,7 @@ import uy.kohesive.injekt.api.get
 /** [origin] says which tile the cover flies from, and keeps keys unique between tabs. */
 @Serializable data class DetailKey(val id: Long, val tab: String, val origin: String) : NavKey
 @Serializable data class ReaderKey(val chapterId: Long, val seed: Int?, val page: Int = -1) : NavKey
-@Serializable data class NovelKey(val chapterId: Long, val seed: Int?) : NavKey
+@Serializable data class NovelKey(val chapterId: Long, val seed: Int?, val block: Int = -1) : NavKey
 
 /** Where a notification or another app leads. */
 sealed interface Link {
@@ -168,6 +174,7 @@ sealed interface Link {
     /** A page of some website that may be a title. */
     data class Web(val url: String) : Link
     data object Resume : Link
+    data class Source(val id: Long) : Link
 }
 
 private enum class Tab(val key: NavKey, val label: String, @DrawableRes val icon: Int, @DrawableRes val active: Int) {
@@ -217,7 +224,7 @@ fun Shell(link: MutableStateFlow<Link?>) {
     val compact = !adaptive.windowSizeClass.isWidthAtLeastBreakpoint(600)
 
     val reading = stack.lastOrNull().let { it is ReaderKey || it is NovelKey }
-    val gos = Tab.entries.associateWith { t -> remember(t) { navigator(t, stacks.getValue(t)) { tab = Tab.Home } } }
+    val gos = Tab.entries.associateWith { t -> remember(t) { navigator(t, stacks.getValue(t), { key -> c.settings.state.value.readerWindow && activity != null && ReaderWindow.open(activity, key) }) { tab = Tab.Home } } }
     val entries = Tab.entries.associateWith { t -> tabEntries(t, stacks.getValue(t), gos.getValue(t)) }
     // Leaving any other tab goes back to Home first, then out of the app.
     val visible = if (tab == Tab.Home) entries.getValue(tab) else entries.getValue(Tab.Home).take(1) + entries.getValue(tab)
@@ -237,7 +244,7 @@ fun Shell(link: MutableStateFlow<Link?>) {
         // The last title loads a moment after a start; wait for it once.
         if (to is Link.Resume && last == null) return@LaunchedEffect
         link.value = null
-        val home = when (to) { is Link.AddStore -> Tab.Browse; Link.Updates -> Tab.Activity; else -> Tab.Library }.let { if (it in shown) it else Tab.Home }
+        val home = when (to) { is Link.AddStore, is Link.Source -> Tab.Browse; Link.Updates -> Tab.Activity; else -> Tab.Library }.let { if (it in shown) it else Tab.Home }
         tab = home
         val back = stacks.getValue(home)
         while (back.size > 1) back.removeAt(back.lastIndex)
@@ -247,6 +254,7 @@ fun Shell(link: MutableStateFlow<Link?>) {
             is Link.Title -> back.add(DetailKey(to.id, home.name, "link"))
             is Link.Search -> back.add(SearchKey(to.text))
             is Link.AddStore -> { c.pendingStore.value = to.url; back.add(StoresKey) }
+            is Link.Source -> back.add(SourceKey(to.id))
             Link.Resume -> resume()
             is Link.Web -> scope.launch {
                 Toast.makeText(activity, "Looking for that title", Toast.LENGTH_SHORT).show()
@@ -301,20 +309,28 @@ fun Shell(link: MutableStateFlow<Link?>) {
     }
 
     // One layout for every size: if the pages sat in two branches, unfolding a phone would build them twice at once.
-    val dock = compact && stack.size == 1
+    var scrolledAway by remember(tab) { mutableStateOf(false) }
+    val watch = remember { object : NestedScrollConnection {
+        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+            if (available.y < -6f) scrolledAway = true else if (available.y > 6f) scrolledAway = false
+            return Offset.Zero
+        }
+    } }
+    val dock = compact && stack.size == 1 && !(s.dockHides && scrolledAway)
+    val canResume = last != null && s.continueButton && !s.incognito
     val motion = MaterialTheme.motionScheme
     Box(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxSize()) {
-            AnimatedVisibility(!compact && !reading) { Rail(shown, tab, last != null, ::choose, ::resume) }
-            Box(Modifier.weight(1f)) {
-                CompositionLocalProvider(LocalDock provides if (dock) 80.dp else 0.dp) { pages() }
+            AnimatedVisibility(!compact && !reading) { Rail(shown, tab, canResume, ::choose, ::resume) }
+            Box(Modifier.weight(1f).nestedScroll(watch)) {
+                CompositionLocalProvider(LocalDock provides if (compact && stack.size == 1) 80.dp else 0.dp) { pages() }
             }
         }
         AnimatedVisibility(
             dock, Modifier.align(Alignment.BottomCenter),
             enter = slideInVertically(motion.defaultSpatialSpec()) { it } + fadeIn(motion.defaultEffectsSpec()),
             exit = slideOutVertically(motion.defaultSpatialSpec()) { it } + fadeOut(motion.fastEffectsSpec()),
-        ) { Dock(shown, tab, last != null, ::choose, ::resume) }
+        ) { Dock(shown, tab, canResume, ::choose, ::resume) }
     }
 }
 
@@ -374,17 +390,17 @@ private fun DockItem(tab: Tab, on: Boolean, tight: Boolean, onClick: () -> Unit)
         modifier = Modifier.height(48.dp).semantics { role = Role.Tab },
     ) {
         Row(Modifier.padding(horizontal = if (tight) 8.dp else 11.dp).widthIn(min = 24.dp), Arrangement.Center, Alignment.CenterVertically) {
-            Symbol(if (on) tab.active else tab.icon, if (on) null else tab.label)
+            Symbol(if (on) tab.active else tab.icon, if (on && LocalSettings.current.dockLabels) null else tab.label)
             AnimatedVisibility(
-                on, enter = expandHorizontally(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+                on && LocalSettings.current.dockLabels, enter = expandHorizontally(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
                 exit = shrinkHorizontally(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
             ) { Text(tab.label, Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelLargeEmphasized, maxLines = 1, softWrap = false) }
         }
     } }
 }
 
-private fun navigator(tab: Tab, stack: NavBackStack<NavKey>, home: () -> Unit) = Go(
-    to = { if (stack.lastOrNull() != it) stack.add(it) },
+private fun navigator(tab: Tab, stack: NavBackStack<NavKey>, window: (NavKey) -> Boolean, home: () -> Unit) = Go(
+    to = { if (!((it is ReaderKey || it is NovelKey) && window(it)) && stack.lastOrNull() != it) stack.add(it) },
     open = { manga, origin ->
         // On two panes a new selection replaces the open one instead of stacking. Similar titles stack.
         if (stack.lastOrNull() is DetailKey && origin != "similar") stack.removeAt(stack.lastIndex)
@@ -392,7 +408,7 @@ private fun navigator(tab: Tab, stack: NavBackStack<NavKey>, home: () -> Unit) =
     },
     read = { chapter, manga ->
         val key = if (manga.novel) NovelKey(chapter.id, manga.seed) else ReaderKey(chapter.id, manga.seed)
-        if (stack.lastOrNull().let { it !is ReaderKey && it !is NovelKey }) stack.add(key)
+        if (!window(key) && stack.lastOrNull().let { it !is ReaderKey && it !is NovelKey }) stack.add(key)
     },
     back = { if (stack.size > 1) stack.removeAt(stack.lastIndex) else home() },
 )

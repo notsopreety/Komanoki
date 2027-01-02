@@ -1,5 +1,6 @@
 package app.komanoki.ui.track
 
+import app.komanoki.ui.TrackedKey
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.foundation.background
@@ -111,6 +112,8 @@ fun TrackersScreen(go: Go) {
                 trail = { if (account != null) Symbol(R.drawable.ic_check, "Connected") },
             ) { if (account != null) leave = t else open = t }
         }
+        item { Box(Modifier.height(12.dp)) }
+        item { Line("Tracked titles", icon = R.drawable.ic_format_list, body = "Everything you follow, by service and status") { go.to(TrackedKey) } }
         item { Box(Modifier.height(12.dp)) }
         item { SwitchLine("Update progress after reading", s.trackOnRead, 0, 2) { v -> c.settings.update { copy(trackOnRead = v) } } }
         item { SwitchLine("Offer tracking for new titles", s.trackOnAdd, 1, 2) { v -> c.settings.update { copy(trackOnAdd = v) } } }

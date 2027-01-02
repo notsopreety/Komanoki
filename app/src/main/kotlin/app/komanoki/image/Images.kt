@@ -268,7 +268,7 @@ private fun DiskCache.Snapshot.asResult(disk: DiskCache, key: String): FetchResu
     dataSource = DataSource.DISK,
 )
 
-fun buildImageLoader(context: Context, disk: DiskCache, store: ImageStore, lowRam: Boolean): ImageLoader =
+fun buildImageLoader(context: Context, disk: DiskCache, store: ImageStore, lowRam: Boolean, saving: () -> Boolean = { false }): ImageLoader =
     ImageLoader.Builder(context)
         .diskCache(disk)
         .memoryCache { MemoryCache.Builder().maxSizePercent(context, if (lowRam) 0.15 else 0.25).build() }
@@ -288,7 +288,7 @@ fun buildImageLoader(context: Context, disk: DiskCache, store: ImageStore, lowRa
                         if (data.bottom > 0) {
                             val width = options.size.width.pxOrElse { Int.MAX_VALUE }
                             ImageFetchResult(
-                                store.band(data, width, options.config(lowRam)).asImage(),
+                                store.band(data, width, if (saving()) Bitmap.Config.RGB_565 else options.config(lowRam)).asImage(),
                                 isSampled = true,
                                 dataSource = DataSource.DISK,
                             )

@@ -62,6 +62,12 @@ class Updater(private val app: Context, private val settings: Settings, private 
         return _available.value
     }
 
+    /** What changed in every version so far, newest first. */
+    suspend fun history(): List<Pair<String, String>> = withContext(Dispatchers.IO) {
+        val text = network().client.newCall(GET("https://api.github.com/repos/$REPO/releases?per_page=30")).awaitSuccess().use { it.body.string() }
+        json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(GithubRelease.serializer()), text).filter { it.tag_name.startsWith("v") }.map { it.tag_name.removePrefix("v") to it.body.orEmpty() }
+    }
+
     fun skip() {
         _available.value?.let { r -> settings.update { copy(skippedVersion = r.version) } }
         _available.value = null

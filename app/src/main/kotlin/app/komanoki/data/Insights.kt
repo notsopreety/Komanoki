@@ -125,6 +125,8 @@ class Insights(private val db: Db, private val settings: Settings, private val c
             .groupBy({ it.first }, { it.second }).mapValues { it.value.sum() }.entries.sortedByDescending { it.value }.map { it.key }.filter { it.lowercase() !in t.genres }
     }.flowOn(Dispatchers.Default)
 
+    suspend fun dismiss(m: Manga) = (listOf(m.title) + m.altTitles?.lines().orEmpty()).filter { it.isNotBlank() }.forEach { db.taste().dismiss(Dismissed(it.plain(), m.title, m.genres.joinToString(", "), System.currentTimeMillis())) }
+
     suspend fun dismiss(s: Suggestion) = (listOf(s.title) + s.alt).forEach { db.taste().dismiss(Dismissed(it.plain(), s.title, s.genres.joinToString(", "), System.currentTimeMillis())) }
 
     enum class Chart(val label: String) { Now("Trending"), Year("This year"), Popular("All time"), Rated("Top rated"), New("Just started") }

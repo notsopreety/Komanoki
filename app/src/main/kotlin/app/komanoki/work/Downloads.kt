@@ -1,5 +1,6 @@
 package app.komanoki.work
 
+import kotlinx.coroutines.flow.first
 import app.komanoki.data.friendly
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -101,6 +102,9 @@ class Downloads(
         if (!settings.state.value.downloadsPaused && db.downloads().waiting() > 0) start() else work().cancelUniqueWork(WORK)
         withContext(Dispatchers.IO) { rows.filterNot { it.downloaded }.forEach { files.delete(it.mangaId, it.id) } }
     }
+
+    /** Empties the queue. Chapters already saved stay. */
+    suspend fun cancelAll() = cancel(db.downloads().queue().first().map { it.download.chapterId })
 
     suspend fun delete(chapters: List<Chapter>) = withContext(Dispatchers.IO) {
         chapters.forEach {

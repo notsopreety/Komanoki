@@ -1,5 +1,6 @@
 package app.komanoki.ui.browse
 
+import app.komanoki.data.MoveOrder
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -107,7 +108,7 @@ class MigrateViewModel(private val c: Container, ids: List<Long>) : ViewModel() 
         job = viewModelScope.launch {
             rows.value.forEach { row ->
                 states.update { it + (row.id to MoveState.Searching) }
-                val found = c.mover.find(row, order, options.value.preferMore)
+                val found = c.mover.find(row, order, options.value)
                 states.update { it + (row.id to if (found.isEmpty()) MoveState.NotFound else MoveState.Found(found)) }
             }
         }
@@ -152,12 +153,14 @@ fun MigrateScreen(ids: List<Long>, go: Go) {
                 val at = chosen.indexOf(s.id)
                 SwitchLine(s.name, at >= 0, i, sources.size, body = if (at >= 0) "Choice ${at + 1}" else null) { on -> vm.chosen.value = if (on) chosen + s.id else chosen - s.id }
             }
+            item { SectionTitle("Best match first by") }
+            item { ChoiceStrip(MoveOrder.entries, o.order, { vm.options.value = o.copy(order = it) }, { it.label }) }
             item { SectionTitle("Take along") }
             val flags = listOf(
                 Triple("Reading progress", o.chapters) { v: Boolean -> o.copy(chapters = v) }, Triple("Shelves", o.shelves) { v: Boolean -> o.copy(shelves = v) },
                 Triple("Trackers", o.tracking) { v: Boolean -> o.copy(tracking = v) }, Triple("Notes", o.notes) { v: Boolean -> o.copy(notes = v) },
                 Triple("Download again what was saved", o.downloads) { v: Boolean -> o.copy(downloads = v) }, Triple("Keep the old entry too", o.keepOld) { v: Boolean -> o.copy(keepOld = v) },
-                Triple("Prefer the source with the newest chapter", o.preferMore) { v: Boolean -> o.copy(preferMore = v) },
+                Triple("Only the same language", o.sameLanguage) { v: Boolean -> o.copy(sameLanguage = v) }, Triple("Only the same kind of source", o.sameKind) { v: Boolean -> o.copy(sameKind = v) },
             )
             itemsIndexed(flags) { i, (name, on, set) -> SwitchLine(name, on, i, flags.size) { vm.options.value = set(it) } }
             item { Box(Modifier.height(72.dp)) }

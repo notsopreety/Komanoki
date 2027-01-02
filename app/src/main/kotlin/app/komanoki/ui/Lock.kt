@@ -1,5 +1,7 @@
 package app.komanoki.ui
 
+import app.komanoki.data.Manga
+import app.komanoki.data.hidesScreen
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Context
@@ -31,6 +33,19 @@ import app.komanoki.R
 import app.komanoki.ui.components.Message
 import app.komanoki.ui.theme.LocalSettings
 
+/** Keeps what is on screen out of screenshots while one title is open, where the user asked for it. */
+@Composable
+fun Private(manga: Manga?) {
+    val s = LocalSettings.current
+    val window = LocalActivity.current?.window
+    val base = s.hideInRecents || s.hidesScreen(null)
+    val own = s.hidesScreen(manga)
+    DisposableEffect(window, base, own) {
+        if (own && !base) window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose { if (own && !base) window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+    }
+}
+
 fun canLock(context: Context): Boolean = context.getSystemService(KeyguardManager::class.java).isDeviceSecure
 
 /** Covers the app until its owner proves themself. The content is not even composed before that. */
@@ -42,9 +57,10 @@ fun Locked(content: @Composable () -> Unit) {
     var leftAt by rememberSaveable { mutableLongStateOf(0L) }
     var asking by remember { mutableStateOf(false) }
     val legacy = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r -> asking = false; if (r.resultCode == Activity.RESULT_OK) open = true }
-    DisposableEffect(s.hideInRecents) {
+    val secure = s.hideInRecents || s.hidesScreen(null)
+    DisposableEffect(secure) {
         val flag = WindowManager.LayoutParams.FLAG_SECURE
-        if (s.hideInRecents) activity?.window?.addFlags(flag) else activity?.window?.clearFlags(flag)
+        if (secure) activity?.window?.addFlags(flag) else activity?.window?.clearFlags(flag)
         onDispose {}
     }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (activity?.isChangingConfigurations != true && !asking) leftAt = SystemClock.elapsedRealtime() }

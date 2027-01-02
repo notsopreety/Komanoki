@@ -1,5 +1,13 @@
 package app.komanoki.ui.discover
 
+import app.komanoki.data.Hint
+import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import kotlinx.coroutines.flow.first
 import app.komanoki.ui.GenresKey
 import app.komanoki.ui.GenreKey
@@ -117,16 +125,16 @@ class SearchViewModel(private val c: Container) : ViewModel() {
 
     fun clear() { job?.cancel(); last = ""; hits.value = emptyList() }
 
-    fun search(query: String, novels: Boolean, author: Boolean = false) {
+    fun search(query: String, novels: Boolean, author: Boolean = false, few: Boolean = false) {
         val q = query.trim()
-        if (q.length < 2 || "$q$novels$author" == last) return
-        last = "$q$novels$author"
+        if (q.length < 2 || "$q$novels$author$few" == last) return
+        last = "$q$novels$author$few"
         if (!c.settings.state.value.incognito) keep((listOf(q) + (recent.value - q)).take(10))
         job?.cancel()
         job = viewModelScope.launch {
             val health = c.db.health().all().first().associateBy { it.source }
             // The most dependable sources go first, so the first answers are good ones.
-            val sources = withContext(Dispatchers.Default) { c.catalogs.enabled.value.filter { it.novel == novels } }.sortedByDescending { health[it.id]?.score ?: 0.7f }
+            val sources = withContext(Dispatchers.Default) { c.catalogs.enabled.value.filter { it.novel == novels }.let { if (few) it.take(5) else it } }.sortedByDescending { health[it.id]?.score ?: 0.7f }
             val showAdult = c.settings.state.value.showAdult
             hits.value = sources.map { SourceHits(it) }
             val gate = Semaphore(6)
@@ -163,6 +171,8 @@ fun SearchScreen(initial: String, go: Go) {
     var hints by remember { mutableStateOf(emptyList<String>()) }
     val genres by container.genres.all.collectAsStateWithLifecycle()
     var onlyHits by rememberSaveable { mutableStateOf(false) }
+    var few by rememberSaveable { mutableStateOf(false) }
+    val kinds = app.komanoki.ui.theme.LocalSettings.current.hints
     val recent by vm.recent.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
@@ -180,8 +190,15 @@ fun SearchScreen(initial: String, go: Go) {
             }
             return
         }
-        if (by == By.Genre) { if (text.isNotBlank()) go.to(GenreKey(text.trim())) } else vm.search(text, novels, by == By.Author)
+        if (by == By.Genre) { if (text.isNotBlank()) go.to(GenreKey(text.trim())) } else vm.search(text, novels, by == By.Author, few)
     }
+    val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { submit(it) }
+    }
+    val context = LocalContext.current
+    val speech = remember { Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM) }
+    val canSpeak = remember { speech.resolveActivity(context.packageManager) != null }
+    fun named(text: String) = if (Hint.Sources !in kinds || text.length < 2) emptyList() else container.catalogs.enabled.value.filter { it.name.contains(text, true) }.take(3)
     LaunchedEffect(Unit) { container.genres.load() }
     LaunchedEffect(Unit) {
         if (initial.isNotEmpty()) vm.search(initial, novels) else if (vm.hits.value.isEmpty()) focus.requestFocus()
@@ -197,16 +214,22 @@ fun SearchScreen(initial: String, go: Go) {
                             val t = text.trim()
                             if (t.isEmpty()) vm.clear()
                             scope.launch {
-                                val found = when { t.length < 2 -> emptyList(); by == By.Genre -> genres.map { it.name }.filter { it.contains(t, true) }.take(8); else -> vm.suggest(t, novels, by == By.Author) }
-                                if (query == text) hints = found
+                                val old = if (Hint.Recent in kinds && t.length >= 2) vm.recent.value.filter { it.contains(t, true) && !it.equals(t, true) }.take(3) else emptyList()
+                                val found = old + when { t.length < 2 || Hint.Names !in kinds -> emptyList(); by == By.Genre -> genres.map { it.name }.filter { it.contains(t, true) }.take(8); else -> vm.suggest(t, novels, by == By.Author) }
+                                if (query == text) hints = found.distinct()
                             }
                         },
                         by.label, Modifier.focusRequester(focus), { submit(query) }, { BackButton(go.back) },
                     )
+
                     Choice(By.entries, by, { by = it; hints = emptyList(); vm.clear() }, { it.label }, Modifier.padding(top = 8.dp))
                     Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                        Choice(listOf(false, true), novels, { novels = it; if (by != By.Genre) vm.search(query, it, by == By.Author) }, { if (it) "Novels" else "Manga" }, Modifier.weight(1f))
+                        Choice(listOf(false, true), novels, { novels = it; if (by != By.Genre) vm.search(query, it, by == By.Author, few) }, { if (it) "Novels" else "Manga" }, Modifier.weight(1f))
+                        if (canSpeak) Tool(R.drawable.ic_record_voice_over, "Search by voice") { runCatching { voice.launch(speech) } }
+                    }
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp), Arrangement.spacedBy(8.dp)) {
                         FilterChip(onlyHits, { onlyHits = !onlyHits }, { Text("With results") })
+                        FilterChip(few, { few = !few; if (by != By.Genre) vm.search(query, novels, by == By.Author, few) }, { Text("My top 5 sources") })
                     }
                 }
             }
@@ -224,6 +247,12 @@ fun SearchScreen(initial: String, go: Go) {
             item(key = "top") { Spacer(Modifier.height(1.dp)) }
             if (hints.isNotEmpty()) item(key = "hints") {
                 Column(Modifier.padding(16.dp, 4.dp), Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) { hints.forEachIndexed { i, h -> Line(h, i, hints.size, R.drawable.ic_search) { submit(h) } } }
+            }
+            val places = if (hits.isEmpty()) named(query.trim()) else emptyList()
+            if (places.isNotEmpty()) item(key = "places") {
+                Column(Modifier.padding(16.dp, 4.dp), Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                    places.forEachIndexed { i, s -> Line(s.name, i, places.size, body = "Open this source", lead = { SourceIcon(s, Modifier.size(32.dp)) }) { go.to(SourceKey(s.id)) } }
+                }
             }
             if (hits.isEmpty() && hints.isEmpty() && genres.isNotEmpty()) item(key = "genres") {
                 Column(Modifier.padding(horizontal = 16.dp)) {

@@ -80,7 +80,7 @@ class Container(val app: Application) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val lowRam = DeviceUtil.isLowRamDevice(app)
     val settings = Settings(app.getSharedPreferences("settings", Context.MODE_PRIVATE))
-    val net by lazy { Net(app) }
+    val net by lazy { Net(app) { settings.state.value.ignoreOffline } }
     val db by lazy { Room.databaseBuilder(app, Db::class.java, "komanoki.db").build() }
     val stores by lazy { Stores(prefs("extensions")) { network } }
     val extensions by lazy { Extensions(app, scope, prefs("extensions"), stores) { network } }
@@ -97,7 +97,7 @@ class Container(val app: Application) {
     val diskCache by lazy { buildDiskCache(app) }
     private val transport by lazy { Transport(net, settings, network.client) }
     val images by lazy { ImageStore(library, diskCache, files, transport, network.client) }
-    val imageLoader by lazy { buildImageLoader(app, diskCache, images, lowRam) }
+    val imageLoader by lazy { buildImageLoader(app, diskCache, images, lowRam) { settings.state.value.lowMemory } }
     val insights by lazy { Insights(db, settings, network.client) }
     val downloads by lazy { Downloads(db, library, files, transport, settings, folders) { WorkManager.getInstance(app) } }
     val backup by lazy { Backup(db, catalogs, settings, stores, plugins) { kotatsu } }
@@ -183,6 +183,7 @@ class App : Application(), SingletonImageLoader.Factory {
                 .filter { it.lastModified() < System.currentTimeMillis() - TimeUnit.DAYS.toMillis(1) }.forEach { it.delete() }
             // What could not be sent to a tracker last time.
             if (container.trackers.accounts.value.isNotEmpty()) container.trackers.retry()
+            if (container.settings.state.value.sweepRead) container.downloads.deleteFinished()
             if (container.settings.state.value.watched.isNotEmpty()) container.folders.scan(container)
         }
     }

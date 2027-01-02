@@ -154,10 +154,13 @@ class Library(private val db: Db, private val catalogs: Catalogs, private val fi
     suspend fun refreshLibrary(
         only: Set<Long>? = null,
         onFresh: suspend (Manga, Int) -> Unit = { _, _ -> },
+        history: Boolean = false,
+        onFailed: (Manga, String) -> Unit = { _, _ -> },
         onProgress: (Float) -> Unit,
     ): Int = coroutineScope {
         val skipped = db.categories().all().filter { it.skipUpdates }.mapTo(HashSet()) { it.id }
-        val all = manga.libraryOnce().filter { row -> only?.contains(row.id) ?: true }
+        val lately = if (history) manga.readLately(System.currentTimeMillis() - 90L * 86_400_000) else emptyList()
+        val all = (manga.libraryOnce() + lately).filter { row -> only?.contains(row.id) ?: true }
             .filter { row -> skipped.isEmpty() || db.categories().of(row.id).none { it in skipped } }
         val gate = Semaphore(4)
         val done = AtomicInteger()
@@ -173,7 +176,8 @@ class Library(private val db: Db, private val catalogs: Catalogs, private val fi
                         }
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        onFailed(row, e.friendly())
                         failed.incrementAndGet()
                     }
                     onProgress(done.incrementAndGet() / all.size.toFloat())

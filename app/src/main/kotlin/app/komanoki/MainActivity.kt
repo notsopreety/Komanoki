@@ -45,6 +45,7 @@ class MainActivity : ComponentActivity() {
         when {
             intent.hasExtra(DOWNLOADS) || intent.action == "app.komanoki.DOWNLOADS" -> link.value = Link.Downloads
             intent.hasExtra(TITLE) -> link.value = Link.Title(intent.getLongExtra(TITLE, 0))
+            intent.hasExtra(SOURCE) -> link.value = Link.Source(intent.getLongExtra(SOURCE, 0))
             intent.hasExtra(FIND) -> link.value = Link.Search(intent.getStringExtra(FIND).orEmpty())
             intent.action == "app.komanoki.RESUME" -> link.value = Link.Resume
             intent.action == "app.komanoki.SEARCH" -> link.value = Link.Search("")
@@ -95,5 +96,6 @@ class MainActivity : ComponentActivity() {
         const val DOWNLOADS = "downloads"
         const val TITLE = "title"
         const val FIND = "find"
+        const val SOURCE = "source"
     }
 }

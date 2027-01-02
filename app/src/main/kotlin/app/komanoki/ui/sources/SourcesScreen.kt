@@ -1,5 +1,7 @@
 package app.komanoki.ui.sources
 
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -80,6 +82,7 @@ fun SourcesScreen(go: Go) {
     val settings = LocalSettings.current
     val all by produceState<List<SourceInfo>?>(null) { withContext(Dispatchers.Default) { c.catalogs.enabled; c.catalogs.all }.collect { value = it } }
     var novels by rememberSaveable { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
     var add by remember { mutableStateOf(false) }
     var text by rememberSaveable { mutableStateOf("") }
     var lang by rememberSaveable { mutableStateOf<String?>("en") }
@@ -92,7 +95,20 @@ fun SourcesScreen(go: Go) {
                 navigationIcon = {
                     IconButton(onClick = back, shapes = IconButtonDefaults.shapes()) { Symbol(R.drawable.ic_arrow_back, "Back") }
                 },
-                actions = { Tool(R.drawable.ic_add, "Add a site by address") { add = true } },
+                actions = {
+                    Tool(R.drawable.ic_add, "Add a site by address") { add = true }
+                    Box {
+                        Tool(R.drawable.ic_more_vert, "More") { menu = true }
+                        DropdownMenu(menu, { menu = false }) {
+                            fun some(pick: (SourceInfo) -> Boolean) = all.orEmpty().filter { it.novel == novels && (settings.showAdult || !it.adult) && !it.broken && (lang == null || it.lang.lowercase() == lang) && pick(it) }.map { it.id }
+                            fun put(list: List<Long>) { menu = false; c.catalogs.replaceEnabled(c.catalogs.enabled.value.map { it.id } + list) }
+                            DropdownMenuItem({ Text("Turn on all tested ones") }, { put(some { it.tested }) }, leadingIcon = { Symbol(R.drawable.ic_verified) })
+                            DropdownMenuItem({ Text("Turn on all in this language") }, { put(some { true }) }, leadingIcon = { Symbol(R.drawable.ic_select_all) })
+                            DropdownMenuItem({ Text("Turn off adult ones") }, { menu = false; c.catalogs.replaceEnabled(c.catalogs.enabled.value.filterNot { it.adult }.map { it.id }) }, leadingIcon = { Symbol(R.drawable.ic_visibility_off) })
+                            DropdownMenuItem({ Text("Turn off all in this list") }, { menu = false; val off = some { true }.toSet(); c.catalogs.replaceEnabled(c.catalogs.enabled.value.map { it.id }.filterNot { it in off }) }, leadingIcon = { Symbol(R.drawable.ic_deselect) })
+                        }
+                    }
+                },
             )
         },
     ) { padding ->

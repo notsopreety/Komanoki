@@ -1,5 +1,10 @@
 package app.komanoki.ui.browse
 
+import app.komanoki.widget.pinSource
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.background
+import androidx.compose.ui.text.style.TextOverflow
 import app.komanoki.data.SourceSort
 import app.komanoki.ui.ServersKey
 import app.komanoki.ui.components.BroughtIcon
@@ -151,6 +156,8 @@ private fun SourceList(go: Go, say: suspend (String) -> Unit) {
     val list = enabled ?: return Box(Modifier.fillMaxWidth().height(200.dp), Alignment.Center) { LoadingIndicator(Modifier.size(56.dp)) }
     val last = LocalSettings.current.sourceId
     val order = LocalSettings.current.sourceSort
+    val grid = LocalSettings.current.sourceGrid
+    val context = LocalContext.current
     val health by remember { c.db.health().all() }.collectAsStateWithLifecycle(emptyList())
     val known = remember(health) { health.associateBy { it.source } }
     var arranging by remember { mutableStateOf(false) }
@@ -162,7 +169,21 @@ private fun SourceList(go: Go, say: suspend (String) -> Unit) {
             val part = list.filter { it.novel == novel }.ordered(order, last, known)
             if (part.isEmpty()) return@forEach
             SectionTitle(title)
-            part.forEachIndexed { i, s ->
+            if (grid) {
+                part.chunked(4).forEach { row ->
+                    Row(Modifier.padding(vertical = 2.dp), Arrangement.spacedBy(6.dp)) {
+                        row.forEach { s ->
+                            Column(
+                                Modifier.weight(1f).clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.surfaceContainer)
+                                    .combinedClickable(onLongClickLabel = "Put on home screen", onLongClick = { if (!pinSource(context, s.id, s.name)) c.scope.launch { say("Your launcher does not take icons") } }) { c.settings.update { copy(sourceId = s.id) }; go.to(SourceKey(s.id)) }
+                                    .padding(6.dp, 12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) { SourceIcon(s, Modifier.size(44.dp)); Text(s.name, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        }
+                        repeat(4 - row.size) { Box(Modifier.weight(1f)) }
+                    }
+                }
+            } else part.forEachIndexed { i, s ->
                 Line(
                     s.name, i, part.size, body = listOfNotNull(languageName(s.lang), "last used".takeIf { s.id == last }).joinToString(" · "),
                     lead = { SourceIcon(s, Modifier.size(40.dp)) },
@@ -172,6 +193,7 @@ private fun SourceList(go: Go, say: suspend (String) -> Unit) {
                             if (s.origin == Origin.Extension || s.origin == Origin.Plugin || s.origin == Origin.Library) Tool(R.drawable.ic_tune, "Settings of ${s.name}") { go.to(SourceSettingsKey(s.id)) }
                         }
                     },
+                    onLong = { if (!pinSource(context, s.id, s.name)) c.scope.launch { say("Your launcher does not take icons") } },
                 ) { c.settings.update { copy(sourceId = s.id) }; go.to(SourceKey(s.id)) }
             }
         }

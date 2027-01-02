@@ -1,5 +1,12 @@
 package app.komanoki.ui.detail
 
+import app.komanoki.ui.reader.savePictures
+import app.komanoki.data.FetchEarly
+import app.komanoki.data.enumOr
+import app.komanoki.data.Secret
+import app.komanoki.ui.Private
+import app.komanoki.ui.stats.TitleStatsSheet
+import app.komanoki.widget.pinTitle
 import app.komanoki.ui.components.Line
 import app.komanoki.image.PageImage
 import app.komanoki.data.MarkItem
@@ -217,6 +224,23 @@ class DetailViewModel(private val app: App, private val id: Long) : ViewModel() 
         }
     }
 
+    /** The first pages of the chapter that comes next, so it opens at once. */
+    suspend fun fetchEarly() {
+        val s = c.settings.state.value
+        if (s.fetchEarly == FetchEarly.Never || s.fetchEarly == FetchEarly.Wifi && c.net.metered || !c.net.online.value) return
+        val row = c.db.manga().get(id) ?: return
+        val chapter = c.library.resumeTarget(id) ?: return
+        if (chapter.downloaded) return
+        runCatching {
+            if (row.novel) c.library.text(row, chapter)
+            else {
+                val pages = c.library.pages(row, chapter)
+                val at = if (chapter.read) 0 else chapter.lastPage
+                pages.withIndex().drop(at).take(2).forEach { (i, p) -> c.images.page(PageImage(row.source, row.id, chapter.id, i, p.url, p.imageUrl)).close() }
+            }
+        }
+    }
+
     private suspend fun loadInsight() {
         if (c.settings.state.value.insights) c.db.manga().get(id)?.let { c.insights.load(it) }
     }
@@ -395,18 +419,23 @@ fun DetailScreen(id: Long, sharedKey: String, go: Go) {
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it); vm.message.value = null } }
-    var section by rememberSaveable { mutableStateOf(Section.Chapters) }
+    var section by rememberSaveable { mutableStateOf(enumOr(c.settings.state.value.detailTab, Section.Chapters)) }
     LaunchedEffect(section) { if (section == Section.Similar) vm.loadRelated() }
     val marks by vm.marks.collectAsStateWithLifecycle()
     val pace by vm.pace.collectAsStateWithLifecycle()
     val pages by vm.pages.collectAsStateWithLifecycle()
     val pagesError by vm.pagesError.collectAsStateWithLifecycle()
     val s = LocalSettings.current
+    val first = ui?.resume?.id
+    LaunchedEffect(first) { if (first != null) { kotlinx.coroutines.delay(600); vm.fetchEarly() } }
+    var pickedPages by remember { mutableStateOf(emptySet<Int>()) }
+    BackHandler(pickedPages.isNotEmpty()) { pickedPages = emptySet() }
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     var menu by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(emptySet<Long>()) }
     BackHandler(selected.isNotEmpty()) { selected = emptySet() }
 
+    Private(ui?.manga)
     CoverTheme(ui?.manga?.seed) {
         val list = rememberLazyListState()
         val scrolled by remember { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 120 } }
@@ -452,6 +481,11 @@ fun DetailScreen(id: Long, sharedKey: String, go: Go) {
                                 entry("Shelves", R.drawable.ic_label) { sheet = Sheet.Shelves }
                                 entry("Notes", R.drawable.ic_edit) { sheet = Sheet.Notes }
                                 entry(if ((m?.myScore ?: 0) > 0) "Your score: ${m?.myScore}" else "Give a score", R.drawable.ic_star) { sheet = Sheet.Score }
+                                if ((m?.lastReadAt ?: 0) > 0) entry("Your time with it", R.drawable.ic_schedule) { sheet = Sheet.Stats }
+                                if (m != null) entry(if (m.id in Secret.titles) "Stop reading incognito" else "Read incognito", R.drawable.ic_visibility_off) { if (!Secret.titles.add(m.id)) { Secret.titles.remove(m.id); vm.message.value = "Your reading is remembered again" } else vm.message.value = "Nothing about this title is kept until the app closes" }
+                                if ((m?.lastReadAt ?: 0) > 0) entry("Remove from history", R.drawable.ic_history) { scope.launch { c.db.manga().forget(id); vm.message.value = "Removed from history" } }
+                                entry("Put on home screen", R.drawable.ic_home) { scope.launch { if (m != null && !pinTitle(app, m)) vm.message.value = "Your launcher does not take icons" } }
+                                if (m != null) entry("Not interested", R.drawable.ic_mood_bad) { scope.launch { c.insights.dismiss(m); vm.message.value = "It will not be suggested" } }
                                 entry("Edit details", R.drawable.ic_format_paint) { sheet = Sheet.Edit }
                                 entry("Move to another source", R.drawable.ic_swap_horiz) { go.to(MigrateKey(listOf(id))) }
                                 if (groups.size > 1) entry("Scanlation groups", R.drawable.ic_group) { sheet = Sheet.Groups }
@@ -461,7 +495,7 @@ fun DetailScreen(id: Long, sharedKey: String, go: Go) {
                                         app.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "${m.title}\n$url"), null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                                     }
                                 }
-                                if (state?.novel == true) entry("Export as EPUB", R.drawable.ic_upload_file) { sheet = Sheet.Epub }
+                                if (state?.novel == true) { entry("Export as EPUB", R.drawable.ic_upload_file) { sheet = Sheet.Epub }; entry("Save as plain text", R.drawable.ic_text_fields) { sheet = Sheet.Text } }
                             }
                         }
                     },
@@ -471,7 +505,7 @@ fun DetailScreen(id: Long, sharedKey: String, go: Go) {
             floating = {
                 val resume = state?.resume
                 // At the top the page has a bigger button of its own.
-                AnimatedVisibility(resume != null && selected.isEmpty() && scrolled, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
+                AnimatedVisibility(resume != null && s.continueButton && selected.isEmpty() && scrolled, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
                     if (resume == null) return@AnimatedVisibility
                     val started = state.chapters.any { it.lastReadAt > 0 }
                     FloatingActionButton({ go.read(resume, state.manga) }, containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary) {
@@ -511,7 +545,7 @@ fun DetailScreen(id: Long, sharedKey: String, go: Go) {
                     }
                     state.resume?.let { resume ->
                         item(key = "resume", contentType = "resume") {
-                            ResumeBar(resume, state.chapters.any { it.lastReadAt > 0 }, mine.count { !it.read }, remember(mine, pace) { if (state.novel) null else estimate(mine, pace) }) { go.read(resume, state.manga) }
+                            ResumeBar(resume, state.chapters.any { it.lastReadAt > 0 }, mine.count { !it.read }, remember(mine, pace, s.readingTime) { if (state.novel || !s.readingTime) null else estimate(mine, pace) }) { go.read(resume, state.manga) }
                         }
                     }
                     item(key = "about", contentType = "about") { About(state.manga) { go.to(GenreKey(it, state.manga.source, state.manga.id)) } }
@@ -520,9 +554,13 @@ fun DetailScreen(id: Long, sharedKey: String, go: Go) {
                             Markdown(state.manga.notes, Modifier.padding(20.dp, 14.dp))
                         }
                     }
-                    item(key = "sections", contentType = "sections") { Choice(Section.entries.filter { it != Section.Pages || !state.novel }, section, { section = it }, { it.label }, Modifier.padding(top = 20.dp, bottom = 4.dp)) }
-                    if (section == Section.Pages) {
-                        pages(marks, pages?.takeIf { it.first == state.resume?.id }?.second, state.resume, pagesError, state.manga.seed, if (wide) 6 else 3, go, { vm.unmark(it) }) { state.resume?.let(vm::loadPages) }
+                    item(key = "sections", contentType = "sections") { Choice(Section.entries.filter { (it != Section.Pages || !state.novel && s.pagesTab) && (it != Section.Similar || s.similarTab) }, section, { section = it }, { it.label }, Modifier.padding(top = 20.dp, bottom = 4.dp)) }
+                    if (section == Section.Pages && !state.novel) {
+                        pages(pickedPages, { pickedPages = if (it in pickedPages) pickedPages - it else pickedPages + it }, {
+                            val list = pages?.second.orEmpty().filter { it.index in pickedPages }
+                            pickedPages = emptySet()
+                            c.scope.launch { savePictures(app, c, list) }
+                        }, marks, pages?.takeIf { it.first == state.resume?.id }?.second, state.resume, pagesError, state.manga.seed, if (wide) 6 else 3, go, { vm.unmark(it) }) { state.resume?.let(vm::loadPages) }
                         return@LazyColumn
                     }
                     if (section == Section.Details) {
@@ -602,13 +640,15 @@ fun DetailScreen(id: Long, sharedKey: String, go: Go) {
             Sheet.Covers -> CoverFinder(state.manga, { sheet = null }) { vm.useCover(it) }
             Sheet.Score -> ScoreDialog(state.manga.myScore, { sheet = null }) { vm.score(it) }
             Sheet.Epub -> EpubSheet(state.manga, state.chapters) { sheet = null }
+            Sheet.Text -> EpubSheet(state.manga, state.chapters, true) { sheet = null }
+            Sheet.Stats -> TitleStatsSheet(state.manga, state.chapters) { sheet = null }
             Sheet.Groups -> Pick("Show chapters by", groups, groups.indices.filter { groups[it] !in hidden }.toSet(), true, { sheet = null }) { shown -> vm.hideGroups(groups.filterIndexed { i, _ -> i !in shown }.toSet()) }
             null -> {}
         }
     }
 }
 
-private enum class Sheet { Download, Shelves, Track, Notes, Edit, Cover, Covers, Score, Epub, Groups }
+private enum class Sheet { Download, Shelves, Track, Notes, Edit, Cover, Covers, Score, Epub, Text, Stats, Groups }
 
 private enum class ChapterFilter(val label: String) {
     All("All"), Unread("Unread"), Saved("Saved"), Marked("Bookmarked");
@@ -682,7 +722,8 @@ private fun Actions(manga: Manga, tracked: Int, save: (Boolean) -> Unit, track: 
 
 @Composable
 private fun About(manga: Manga, search: (String) -> Unit) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
+    val short = LocalSettings.current.shortAbout
+    var expanded by rememberSaveable(short) { mutableStateOf(!short) }
     val motion = MaterialTheme.motionScheme
     Column(Modifier.padding(top = 20.dp)) {
         manga.description?.let {

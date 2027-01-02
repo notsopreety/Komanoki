@@ -1,5 +1,12 @@
 package app.komanoki.ui.reader
 
+import app.komanoki.ui.Private
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.layout.ContentScale
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -174,7 +181,9 @@ fun ReaderScreen(chapterId: Long, seed: Int?, page: Int, go: Go) {
     var mover by remember { mutableStateOf<Mover?>(null) }
     val focus = remember { FocusRequester() }
 
-    Immersive(hideBars = !chrome, keepOn = settings.keepScreenOn || rolling, turn = settings.turn, fast = settings.highRefresh)
+    Private(ui.manga)
+    val zoom = remember { ZoomTarget() }
+    Immersive(hideBars = !chrome && settings.fullscreen, keepOn = settings.keepScreenOn || rolling, turn = settings.turn, fast = settings.highRefresh)
     LaunchedEffect(Unit) { focus.requestFocus() }
     // Get out of the way as soon as the pages arrive.
     LaunchedEffect(ui.loading) {
@@ -210,7 +219,7 @@ fun ReaderScreen(chapterId: Long, seed: Int?, page: Int, go: Go) {
                     .focusRequester(focus)
                     .focusable()
                     .onPreviewKeyEvent { event ->
-                        val rtl = ui.mode == ReaderMode.RightToLeft
+                        val rtl = ui.mode == ReaderMode.RightToLeft && !settings.fixedSides
                         val step = when (event.key) {
                             Key.VolumeDown, Key.PageDown, Key.Spacebar, Key.DirectionDown -> 1
                             Key.VolumeUp, Key.PageUp, Key.DirectionUp -> -1
@@ -221,7 +230,7 @@ fun ReaderScreen(chapterId: Long, seed: Int?, page: Int, go: Go) {
                         // While the controls are up, volume keys change the volume and arrows move focus.
                         if (chrome) return@onPreviewKeyEvent false
                         if (!settings.volumeKeys && (event.key == Key.VolumeDown || event.key == Key.VolumeUp)) return@onPreviewKeyEvent false
-                        if (event.type == KeyEventType.KeyDown) mover?.step?.invoke(step)
+                        if (event.type == KeyEventType.KeyDown) mover?.step?.invoke(if (settings.swapKeys) -step else step)
                         true
                     },
             ) {
@@ -238,7 +247,7 @@ fun ReaderScreen(chapterId: Long, seed: Int?, page: Int, go: Go) {
                     // Opening another chapter starts a new flow; attaching one does not.
                     else -> key(ui.parts.first().chapter.id, ui.mode, double) {
                         Box(Modifier.fillMaxSize().tinted(settings.tint, settings.brightness, settings.contrast).then(if (settings.pullBack) Modifier.pullBack(ui.mode, vm) else Modifier)) {
-                            Content(ui, vm, double, widthPx, rolling, settings.scrollSpeed, { mover = it }, act, back)
+                            CompositionLocalProvider(LocalZoomTarget provides zoom) { Content(ui, vm, double, widthPx, rolling, settings.scrollSpeed, { mover = it }, act, back) }
                         }
                     }
                 }
@@ -251,6 +260,8 @@ fun ReaderScreen(chapterId: Long, seed: Int?, page: Int, go: Go) {
                         color = Color.White, style = MaterialTheme.typography.labelSmall,
                     )
                 }
+                if (settings.chapterPopup) ChapterPopup(vm, chrome, Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp))
+                if (settings.zoomButtons && !chrome && !ui.loading) ZoomButtons(zoom, Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp, 32.dp))
                 Chrome(
                     chrome || ui.loading || ui.error != null, ui, vm, { mover }, { sheet = true }, { overview = true }, go,
                     rolling = rolling, roll = { rolling = it; if (it) chrome = false },
@@ -314,7 +325,10 @@ private fun Content(
             }
         }
         val s = LocalSettings.current
-        LongStrip(cells, list, s.sidePadding, s.stripGaps, { at -> act(held(s, at, widthPx, list.layoutInfo.viewportSize.height)) }, vm::onPage, vm::retry, { at ->
+        val context = LocalContext.current
+        val c = LocalContainer.current
+        val rub: (ReaderPage) -> Unit = { page -> c.scope.launch { attempt(context) { check(vm.hide(page)) { "This page is too plain to recognise again" }; withContext(Dispatchers.Main) { Toast.makeText(context, "Hidden. Bring it back from the reader's options", Toast.LENGTH_SHORT).show() } } } }
+        LongStrip(cells, list, s.sidePadding, s.stripGaps, s.stripZoom, rub.takeIf { s.eraseGesture }, { at -> act(held(s, at, widthPx, list.layoutInfo.viewportSize.height)) }, vm::onPage, vm::retry, { at ->
             if (s.tapZones == TapZones.Custom && !rolling) return@LongStrip act(s.grid.ninth(at, widthPx, list.layoutInfo.viewportSize.height))
             // On a strip, taps only turn when the user picked zones that reach over the middle.
             val by = if (rolling || s.tapZones == TapZones.Sides || s.tapZones == TapZones.Edges) 0 else zone(s, at, widthPx, list.layoutInfo.viewportSize.height, false)
@@ -346,7 +360,7 @@ private fun Content(
             leaves, pager, rtl, ui.mode == ReaderMode.Vertical, s.pageTurn, s.fit, { at -> act(held(s, at, widthPx, pager.layoutInfo.viewportSize.height)) }, vm::onPage, vm::retry,
             onTap = { at ->
                 if (s.tapZones == TapZones.Custom && !rolling) return@Paged act(s.grid.ninth(at, widthPx, pager.layoutInfo.viewportSize.height))
-                val by = if (rolling) 0 else zone(s, at, widthPx, pager.layoutInfo.viewportSize.height, rtl)
+                val by = if (rolling) 0 else zone(s, at, widthPx, pager.layoutInfo.viewportSize.height, rtl && !s.fixedSides)
                 if (by == 0) toggleChrome() else step(by)
             },
             chapterBreak = chapterBreak,
@@ -589,6 +603,18 @@ private fun ReaderSheet(ui: ReaderUi, vm: ReaderViewModel, c: Container, onClose
                 s.scrollSpeed, { c.settings.update { copy(scrollSpeed = it) } },
                 Modifier.semantics { contentDescription = "Self-scrolling speed" },
             )
+            val gone = vm.part?.pages.orEmpty().filter { it.state is PageState.Hidden }
+            if (gone.isNotEmpty()) {
+                Heading("Hidden in this chapter")
+                Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                    gone.forEach { p ->
+                        Column(Modifier.clip(MaterialTheme.shapes.large).clickable(onClickLabel = "Show page ${p.index + 1} again") { c.scope.launch { vm.unhide(p) } }, horizontalAlignment = Alignment.CenterHorizontally) {
+                            AsyncImage(ImageRequest.Builder(context).data(p.image).size(240).build(), null, Modifier.size(84.dp, 120.dp).clip(MaterialTheme.shapes.large), contentScale = ContentScale.Crop)
+                            Text("Show again", Modifier.padding(4.dp), style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
             if (page != null) {
                 Heading("Page ${page.index + 1}")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -600,8 +626,9 @@ private fun ReaderSheet(ui: ReaderUi, vm: ReaderViewModel, c: Container, onClose
                         Text("Share", Modifier.padding(start = 8.dp))
                     }
                     FilledTonalButton({ onClose(); c.scope.launch { ui.manga?.let { m -> useAsCover(context, c, m, page.image) } } }, shapes = ButtonDefaults.shapes()) { Text("As cover") }
-                    if (Build.VERSION.SDK_INT >= 29) {
-                        FilledTonalButton({ onClose(); c.scope.launch { savePicture(context, c, page.image) } }, shapes = ButtonDefaults.shapes()) {
+                    val target = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/jpeg")) { uri -> if (uri != null) { c.scope.launch { attempt(context) { writePicture(context, c, page.image, uri) } }; onClose() } }
+                    if (Build.VERSION.SDK_INT >= 29 || s.pageFolder.isNotEmpty() || s.askPageFolder) {
+                        FilledTonalButton({ if (s.askPageFolder) target.launch("page-${page.index + 1}.jpg") else { onClose(); c.scope.launch { savePictures(context, c, listOf(page.image)) } } }, shapes = ButtonDefaults.shapes()) {
                             Symbol(R.drawable.ic_save)
                             Text("Save image", Modifier.padding(start = 8.dp))
                         }
@@ -626,19 +653,28 @@ private suspend fun share(context: Context, c: Container, image: PageImage) = at
     context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
 
-@androidx.annotation.RequiresApi(29)
-private suspend fun savePicture(context: Context, c: Container, image: PageImage) = attempt(context) {
-    val values = ContentValues().apply {
-        put(MediaStore.Images.Media.DISPLAY_NAME, "komanoki-${image.chapterId}-${image.index + 1}")
-        put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-        put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Komanoki")
+private suspend fun writePicture(context: Context, c: Container, image: PageImage, target: android.net.Uri) = c.images.page(image).use { held ->
+    val bitmap = BitmapFactory.decodeFile(held.path) ?: error("Could not decode this page")
+    (context.contentResolver.openOutputStream(target) ?: error("Could not save")).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+}
+
+/** Puts pages in the folder the user chose, or in the gallery. */
+suspend fun savePictures(context: Context, c: Container, images: List<PageImage>) = attempt(context) {
+    val folder = c.settings.state.value.pageFolder
+    images.forEach { image ->
+        val name = "komanoki-${image.chapterId}-${"%03d".format(image.index + 1)}"
+        val target = if (folder.isNotEmpty()) c.folders.file(folder, "$name.jpg", "image/jpeg") else {
+            check(Build.VERSION.SDK_INT >= 29) { "Choose a folder for pages in Settings, Downloads first" }
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, name)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Komanoki")
+            }
+            context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("Could not save")
+        }
+        writePicture(context, c, image, target)
     }
-    val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("Could not save")
-    c.images.page(image).use { held ->
-        val bitmap = android.graphics.BitmapFactory.decodeFile(held.path) ?: error("Could not decode this page")
-        context.contentResolver.openOutputStream(uri)!!.use { bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, it) }
-    }
-    withContext(Dispatchers.Main) { Toast.makeText(context, "Saved to Pictures/Komanoki", Toast.LENGTH_SHORT).show() }
+    withContext(Dispatchers.Main) { Toast.makeText(context, (if (images.size == 1) "Saved" else "${images.size} pages saved") + if (folder.isEmpty()) " to Pictures/Komanoki" else " to your folder", Toast.LENGTH_SHORT).show() }
 }
 
 private suspend fun useAsCover(context: Context, c: Container, manga: Manga, image: PageImage) = attempt(context) {

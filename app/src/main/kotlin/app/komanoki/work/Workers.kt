@@ -132,16 +132,35 @@ class PauseReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) = (context.applicationContext as App).container.downloads.pause()
 }
 
+/** What the background checks did lately, for finding out why one did not come. Stays on the device. */
+object CheckLog {
+    private fun file(context: Context) = java.io.File(context.filesDir, "checks.txt")
+    private fun now() = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date())
+
+    @Synchronized fun start(context: Context) = add(context, "Started ${now()}")
+    @Synchronized fun add(context: Context, line: String) {
+        val kept = read(context).takeLast(400)
+        runCatching { file(context).writeText((kept + line.replace('\n', ' ')).joinToString("\n")) }
+    }
+    @Synchronized fun read(context: Context): List<String> = runCatching { file(context).readLines() }.getOrDefault(emptyList()).filter { it.isNotBlank() }
+    fun clear(context: Context) { file(context).delete() }
+}
+
 /** Looks for new chapters of library titles, as often as the user asked for. */
 class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val context = applicationContext
         val c = (context as App).container
         val s = c.settings.state.value
-        val wanted = c.db.manga().libraryOnce().filterNot { (s.skipFinished && it.state == Status.Completed) || (s.skipUnstarted && it.lastReadAt == 0L) }.mapTo(HashSet()) { it.id }
-        c.library.refreshLibrary(
+        CheckLog.start(context)
+        val lately = if (s.checkHistory) c.db.manga().readLately(System.currentTimeMillis() - 90L * 86_400_000) else emptyList()
+        val wanted = (c.db.manga().libraryOnce() + lately).filterNot { (s.skipFinished && it.state == Status.Completed) || (s.skipUnstarted && it.lastReadAt == 0L) }.mapTo(HashSet()) { it.id }
+        val failed = c.library.refreshLibrary(
             wanted,
+            history = s.checkHistory,
+            onFailed = { m, why -> CheckLog.add(context, "${m.title}: $why") },
             onFresh = { manga, count ->
+                CheckLog.add(context, "${manga.title}: $count new")
                 if (s.downloadNew) c.downloads.add(c.db.chapters().list(manga.id).filter { !it.read && it.foundAt > 0 && (manga.branch == null || it.branch == manga.branch) }.take(count))
                 if (context.mayNotify() && !(s.adultQuiet && manga.adult)) {
                     @Suppress("MissingPermission")
@@ -156,6 +175,7 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             },
             onProgress = {},
         )
+        CheckLog.add(context, "Done. ${wanted.size} titles, $failed could not be checked")
         c.trackers.retry()
         runCatching { c.updater.check() }
         ReadingWidget.refresh(context)
@@ -201,7 +221,7 @@ class SuggestWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     companion object {
         fun schedule(context: Context, on: Boolean) {
             val work = WorkManager.getInstance(context)
-            if (on) work.enqueueUniquePeriodicWork(SUGGESTIONS, ExistingPeriodicWorkPolicy.UPDATE, PeriodicWorkRequestBuilder<SuggestWorker>(3, TimeUnit.DAYS).setInitialDelay(1, TimeUnit.DAYS).build()) else work.cancelUniqueWork(SUGGESTIONS)
+            if (on) work.enqueueUniquePeriodicWork(SUGGESTIONS, ExistingPeriodicWorkPolicy.UPDATE, PeriodicWorkRequestBuilder<SuggestWorker>(3, TimeUnit.DAYS).setInitialDelay(1, TimeUnit.DAYS).setConstraints(Constraints(requiredNetworkType = if ((context.applicationContext as App).container.settings.state.value.suggestOnWifi) NetworkType.UNMETERED else NetworkType.CONNECTED)).build()) else work.cancelUniqueWork(SUGGESTIONS)
         }
     }
 }

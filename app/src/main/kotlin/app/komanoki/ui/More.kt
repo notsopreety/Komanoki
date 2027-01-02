@@ -20,12 +20,14 @@ fun EntryProviderScope<NavKey>.more(go: Go) {
     entry<TrackersKey> { TrackersScreen(go) }
     entry<ArticleKey> { key -> ArticleScreen(key.url, go) }
     entry<NewsKey> { NewsScreen(go) }
-    entry<NovelKey> { key -> NovelScreen(key.chapterId, key.seed, go.back) }
+    entry<NovelKey> { key -> NovelScreen(key.chapterId, key.seed, go.back, key.block) }
     entry<MigrateKey> { key -> MigrateScreen(key.ids, go) }
     entry<DiscoverKey> { DiscoverScreen(go) }
     entry<ServersKey> { ServersScreen(go) }
     entry<ServerKey> { ServerScreen(it.id, go) }
     entry<WrapKey> { WrapScreen(go) }
     entry<MarksKey> { MarksScreen(go) }
+    entry<TrackedKey> { app.komanoki.ui.track.TrackedScreen(go) }
+    entry<ChangesKey> { app.komanoki.ui.you.ChangesScreen(go.back) }
     entry<DuplicatesKey> { DuplicatesScreen(go) }
 }

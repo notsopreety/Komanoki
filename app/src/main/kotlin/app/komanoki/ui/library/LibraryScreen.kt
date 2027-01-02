@@ -1,5 +1,8 @@
 package app.komanoki.ui.library
 
+import android.content.Intent
+import app.komanoki.data.pinKey
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.AssistChip
 import androidx.compose.foundation.horizontalScroll
 import app.komanoki.data.ProgressStyle
@@ -163,7 +166,7 @@ class LibraryViewModel(private val c: Container) : ViewModel() {
     val message = MutableStateFlow<String?>(null)
     private val seed = System.currentTimeMillis()
 
-    private val rows = combine(c.db.manga().library(), c.db.tracks().all().map { l -> l.mapTo(HashSet()) { it.mangaId } }.distinctUntilChanged(), find, narrow, c.settings.state.map { it.librarySort }.distinctUntilChanged()) { all, tracked, text, n, sort ->
+    private val rows = combine(c.db.manga().library(), c.db.tracks().all().map { l -> l.mapTo(HashSet()) { it.mangaId } }.distinctUntilChanged(), find, narrow, c.settings.state.map { it.librarySort to it.pinned }.distinctUntilChanged()) { all, tracked, text, n, (sort, pinned) ->
         val kept = all.filter { n.fits(it, it.manga.id in tracked) && matches(it.manga, text.trim()) }
         all.size to when (sort) {
             LibrarySort.Recent -> kept.sortedByDescending { maxOf(it.manga.lastReadAt, it.manga.addedAt) }
@@ -174,7 +177,7 @@ class LibraryViewModel(private val c: Container) : ViewModel() {
             LibrarySort.Chapters -> kept.sortedByDescending { it.total }
             LibrarySort.Score -> kept.sortedByDescending { it.manga.myScore }
             LibrarySort.Random -> kept.shuffled(kotlin.random.Random(seed))
-        }
+        }.let { l -> if (pinned.isEmpty()) l else l.sortedBy { it.manga.pinKey !in pinned } }
     }
 
     val ui = combine(rows, c.db.categories().observe(), c.db.categories().links()) { (total, items), categories, links ->
@@ -248,6 +251,7 @@ fun LibraryScreen(go: Go) {
     val find by vm.find.collectAsStateWithLifecycle()
     val narrow by vm.narrow.collectAsStateWithLifecycle()
     val s = LocalSettings.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it); vm.message.value = null } }
@@ -271,6 +275,18 @@ fun LibraryScreen(go: Go) {
                         title = { Text("${selected.size} selected") },
                         navigationIcon = { Tool(R.drawable.ic_close, "Clear selection") { vm.selected.value = emptySet() } },
                         actions = {
+                            val picked = ui?.shelves?.firstOrNull()?.items.orEmpty().map { it.manga }.filter { it.id in selected }
+                            val allPinned = picked.isNotEmpty() && picked.all { it.pinKey in s.pinned }
+                            Tool(R.drawable.ic_push_pin, if (allPinned) "Unpin" else "Pin to the top") {
+                                val keys = picked.map { it.pinKey }.toSet()
+                                c.settings.update { copy(pinned = if (allPinned) pinned - keys else pinned + keys) }
+                                vm.selected.value = emptySet()
+                            }
+                            Tool(R.drawable.ic_share, "Share") {
+                                val text = picked.joinToString("\n") { m -> listOfNotNull(m.title, m.publicUrl).joinToString("\n") }
+                                context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))
+                                vm.selected.value = emptySet()
+                            }
                             Tool(R.drawable.ic_select_all, "Select all") { shelf?.let { vm.selected.value = selected + it.items.map { i -> i.manga.id } } }
                             Tool(R.drawable.ic_flip_to_back, "Invert") { shelf?.let { x -> vm.selected.value = x.items.map { it.manga.id }.toSet() - selected } }
                         },
@@ -355,6 +371,7 @@ private fun ShelfPage(shelf: Shelf, padding: PaddingValues, selected: Set<Long>,
             items(items, key = { it.manga.id }, contentType = { "tile" }) { item ->
                 val m = item.manga
                 val badge = listOfNotNull(
+                    "★".takeIf { m.pinKey in s.pinned },
                     s.progress.of(item),
                     if (m.newChapters > 0) "${m.newChapters} new" else if (s.badgeUnread && item.unread > 0) (if (item.unread > 999) "999+" else "${item.unread}") else null,
                     if (s.badgeSaved && item.saved > 0) "↓${item.saved}" else null,

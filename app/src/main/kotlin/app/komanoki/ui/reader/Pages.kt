@@ -1,5 +1,14 @@
 package app.komanoki.ui.reader
 
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import me.saket.telephoto.zoomable.ZoomableState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -81,6 +90,47 @@ import me.saket.telephoto.zoomable.rememberZoomableState
 import me.saket.telephoto.zoomable.zoomable
 import uy.kohesive.injekt.api.get
 
+/** The picture the zoom buttons act on. */
+class ZoomTarget { var state: ZoomableState? by mutableStateOf(null) }
+val LocalZoomTarget = staticCompositionLocalOf { ZoomTarget() }
+
+@Composable
+private fun Aimed(state: ZoomableState, active: Boolean) {
+    val target = LocalZoomTarget.current
+    DisposableEffect(state, active) {
+        if (active) target.state = state
+        onDispose { if (target.state === state) target.state = null }
+    }
+}
+
+/** Rubbing sideways over a picture, back and forth, asks to be rid of it. */
+private fun Modifier.rubbed(onRub: () -> Unit) = pointerInput(onRub) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        val reach = 36.dp.toPx()
+        var edge = down.position.x
+        var way = 0
+        var turns = 0
+        var drift = 0f
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            if (event.changes.size > 1) return@awaitEachGesture
+            val p = event.changes.first()
+            if (!p.pressed) return@awaitEachGesture
+            drift = maxOf(drift, kotlin.math.abs(p.position.y - down.position.y))
+            if (drift > reach * 3) return@awaitEachGesture
+            val d = p.position.x - edge
+            when {
+                way >= 0 && d > 0 || way <= 0 && d < 0 -> if (way != 0 || kotlin.math.abs(d) > reach) { edge = p.position.x; if (way == 0) way = if (d > 0) 1 else -1 }
+                kotlin.math.abs(d) > reach -> { way = -way; edge = p.position.x; turns++ }
+            }
+            // From the second turn on this is no scroll any more.
+            if (turns >= 2) p.consume()
+            if (turns >= 4) { onRub(); return@awaitEachGesture }
+        }
+    }
+}
+
 /** A row of the long strip: a band of a page, or the break after a chapter. */
 sealed interface Cell {
     val key: String
@@ -126,6 +176,8 @@ fun LongStrip(
     list: LazyListState,
     sidePadding: Int,
     gaps: Boolean,
+    canZoom: Boolean,
+    onRub: ((ReaderPage) -> Unit)?,
     onHold: (Offset) -> Unit,
     onPage: (ReaderPage) -> Unit,
     onRetry: (ReaderPage) -> Unit,
@@ -144,7 +196,8 @@ fun LongStrip(
             }
         }.collect { if (it != null) onPage(it) }
     }
-    val zoom = rememberZoomableState(ZoomSpec(maxZoomFactor = 3f))
+    val zoom = rememberZoomableState(ZoomSpec(maxZoomFactor = if (canZoom) 3f else 1f))
+    Aimed(zoom, canZoom)
     LazyColumn(
         state = list,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -156,7 +209,7 @@ fun LongStrip(
             Box(Modifier.padding(top = gap).widthIn(max = 720.dp).fillMaxWidth(1f - sidePadding / 50f)) {
                 when {
                     cell is Break -> Box(Modifier.fillMaxWidth().heightIn(min = 320.dp), Alignment.Center) { chapterBreak(cell.part) }
-                    cell is Band && cell.bottom > 0 -> BandImage(cell)
+                    cell is Band && cell.bottom > 0 -> if (onRub == null) BandImage(cell) else Box(Modifier.rubbed(remember(cell.page) { { onRub(cell.page) } })) { BandImage(cell) }
                     cell is Band -> Arriving(
                         cell.page, onRetry, Modifier.fillMaxWidth().aspectRatio(1f / (cell.page.ratio ?: 1.45f).coerceIn(0.2f, 12f)),
                     )
@@ -235,8 +288,8 @@ fun Paged(
         val leaf = leaves.getOrNull(i)
         if (leaf != null) Box(if (vertical) Modifier else Modifier.turned(pager, i, turn, rightToLeft)) { when (leaf.pages.size) {
             0 -> Box(Modifier.fillMaxSize(), Alignment.Center) { chapterBreak(leaf.part) }
-            1 -> SinglePage(leaf.pages[0], leaf.half, rightToLeft, fit, onHold, onRetry, onTap)
-            else -> DoublePage(if (rightToLeft) leaf.pages.reversed() else leaf.pages, onHold, onRetry, onTap)
+            1 -> SinglePage(pager.settledPage == i, leaf.pages[0], leaf.half, rightToLeft, fit, onHold, onRetry, onTap)
+            else -> DoublePage(pager.settledPage == i, if (rightToLeft) leaf.pages.reversed() else leaf.pages, onHold, onRetry, onTap)
         } }
     }
     val name: (Int) -> Any = { leaves.getOrNull(it)?.key ?: it }
@@ -286,7 +339,7 @@ private fun Modifier.turned(pager: PagerState, index: Int, turn: PageTurn, rtl: 
 }
 
 @Composable
-private fun SinglePage(page: ReaderPage, half: Int, rtl: Boolean, fit: Fit, onHold: (Offset) -> Unit, onRetry: (ReaderPage) -> Unit, onTap: (Offset) -> Unit) {
+private fun SinglePage(active: Boolean, page: ReaderPage, half: Int, rtl: Boolean, fit: Fit, onHold: (Offset) -> Unit, onRetry: (ReaderPage) -> Unit, onTap: (Offset) -> Unit) {
     val state = page.state
     if (state is PageState.Ready) {
         val crop = state.crop ?: android.graphics.Rect(0, 0, state.width, state.height)
@@ -299,10 +352,12 @@ private fun SinglePage(page: ReaderPage, half: Int, rtl: Boolean, fit: Fit, onHo
                 page.image.copy(left = if (first) crop.left else middle, right = if (first) middle else crop.right, top = crop.top, bottom = crop.bottom)
             }
         }
+        val zoom = rememberZoomableState(ZoomSpec(maxZoomFactor = 4f))
+        Aimed(zoom, active)
         ZoomableAsyncImage(
             model = image,
             contentDescription = "Page ${page.index + 1}",
-            state = rememberZoomableImageState(rememberZoomableState(ZoomSpec(maxZoomFactor = 4f))),
+            state = rememberZoomableImageState(zoom),
             onClick = onTap,
             onLongClick = onHold,
             // A page larger than the screen starts where reading starts.
@@ -318,11 +373,13 @@ private fun SinglePage(page: ReaderPage, half: Int, rtl: Boolean, fit: Fit, onHo
 }
 
 @Composable
-private fun DoublePage(pages: List<ReaderPage>, onHold: (Offset) -> Unit, onRetry: (ReaderPage) -> Unit, onTap: (Offset) -> Unit) {
+private fun DoublePage(active: Boolean, pages: List<ReaderPage>, onHold: (Offset) -> Unit, onRetry: (ReaderPage) -> Unit, onTap: (Offset) -> Unit) {
     val context = LocalContext.current
     BoxWithConstraints {
+        val zoom = rememberZoomableState(ZoomSpec(maxZoomFactor = 3f))
+        Aimed(zoom, active)
         val target = Size((constraints.maxWidth * 0.8f).toInt(), Int.MAX_VALUE / 2)
-        Row(Modifier.fillMaxSize().zoomable(rememberZoomableState(ZoomSpec(maxZoomFactor = 3f)), onClick = onTap, onLongClick = onHold)) {
+        Row(Modifier.fillMaxSize().zoomable(zoom, onClick = onTap, onLongClick = onHold)) {
             pages.forEachIndexed { i, page ->
                 Box(Modifier.weight(1f).fillMaxHeight(), Alignment.Center) {
                     if (page.state is PageState.Ready) {
