@@ -138,4 +138,30 @@ class ChoicesTest {
         assertTrue(all.map { it.first }.containsAll(listOf("0.4.0", "0.3.0", "0.2.0")))
         assertTrue(all.all { it.second.length > 50 })
     }
+
+    @Test
+    fun aCheckLeavesALog() = runBlocking {
+        CheckLog.clear(context)
+        val before = c.settings.state.value
+        c.settings.update { copy(checkUpdates = true, checkOnWifi = false) }
+        try {
+            val work = androidx.work.OneTimeWorkRequestBuilder<app.komanoki.work.UpdateWorker>().build()
+            val manager = androidx.work.WorkManager.getInstance(context)
+            manager.enqueue(work)
+            kotlinx.coroutines.withTimeout(60_000) { manager.getWorkInfoByIdFlow(work.id).first { it?.state?.isFinished == true } }
+            val log = CheckLog.read(context)
+            assertTrue(log.toString(), log.first().startsWith("Started") && log.last().startsWith("Done."))
+        } finally { c.settings.update { copy(checkUpdates = before.checkUpdates, checkOnWifi = before.checkOnWifi) } }
+    }
+
+    @Test
+    fun matchesComeInTheChosenOrder() = runBlocking {
+        val m = title("Solo Leveling")
+        val sources = c.catalogs.enabled.first().filter { !it.novel }
+        val found = c.mover.find(m, sources, app.komanoki.data.MoveOptions(order = app.komanoki.data.MoveOrder.Most))
+        assertTrue("only ${found.size} found", found.size >= 2)
+        assertEquals(found.map { it.chapters }.sortedDescending(), found.map { it.chapters })
+        val newest = c.mover.find(m, sources, app.komanoki.data.MoveOptions(order = app.komanoki.data.MoveOrder.Newest))
+        assertEquals(newest.map { it.newest }.sortedDescending(), newest.map { it.newest })
+    }
 }

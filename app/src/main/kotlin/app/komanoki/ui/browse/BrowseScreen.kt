@@ -157,6 +157,7 @@ private fun SourceList(go: Go, say: suspend (String) -> Unit) {
     val last = LocalSettings.current.sourceId
     val order = LocalSettings.current.sourceSort
     val grid = LocalSettings.current.sourceGrid
+    val wide = if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.3f) 2 else 4
     val context = LocalContext.current
     val health by remember { c.db.health().all() }.collectAsStateWithLifecycle(emptyList())
     val known = remember(health) { health.associateBy { it.source } }
@@ -170,7 +171,7 @@ private fun SourceList(go: Go, say: suspend (String) -> Unit) {
             if (part.isEmpty()) return@forEach
             SectionTitle(title)
             if (grid) {
-                part.chunked(4).forEach { row ->
+                part.chunked(wide).forEach { row ->
                     Row(Modifier.padding(vertical = 2.dp), Arrangement.spacedBy(6.dp)) {
                         row.forEach { s ->
                             Column(
@@ -180,7 +181,7 @@ private fun SourceList(go: Go, say: suspend (String) -> Unit) {
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) { SourceIcon(s, Modifier.size(44.dp)); Text(s.name, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         }
-                        repeat(4 - row.size) { Box(Modifier.weight(1f)) }
+                        repeat(wide - row.size) { Box(Modifier.weight(1f)) }
                     }
                 }
             } else part.forEachIndexed { i, s ->

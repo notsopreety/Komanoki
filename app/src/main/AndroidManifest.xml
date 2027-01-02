@@ -107,7 +107,8 @@
             android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|density"
             android:documentLaunchMode="always"
             android:exported="false"
-            android:resizeableActivity="true" />
+            android:resizeableActivity="true"
+            android:theme="@style/Theme.Komanoki" />
         <receiver android:name=".work.PauseReceiver" android:exported="false" />
         <service android:name=".novel.NarratorService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
         <receiver android:name=".widget.ShelfWidgetReceiver" android:exported="true" android:label="@string/widget_shelf">

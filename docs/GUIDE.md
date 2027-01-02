@@ -16,13 +16,22 @@ allow it in Android's settings for the app under *Open by default*.
 
 **Save it.** *Save* on a title puts it in your library. Hold a cover in the library to select several. Shelves,
 under You, become tabs. Notes are kept with the title.
+The pin above a selection keeps titles at the top.
 
 **Read manga.** Tap the middle for the controls and the sides to turn. Volume keys and a keyboard work too. Pinch or
 double-tap to zoom. The hand starts self-scrolling; a tap stops it. Everything else is under the sliders
 icon: mode, page turning, colours, cropping, sharing a page or using it as cover.
+Settings → Manga reader has the rest, such as zoom buttons, a separate window for each title, and how many pages load ahead.
+
+**Hide a picture.** *Never show* in the reader's options hides a page, such as a credits page, wherever it turns up in that source. With
+*Rub a picture out* on, rub sideways over it in a long strip instead. *Show again* in the same options brings it back.
+
+**Save pages.** Hold a page in the Pages tab of a title, pick more, then save them all. They go to your gallery, or to a folder set in
+Settings → Downloads and images.
 
 **Read novels.** The speaker icon reads aloud and keeps going with the screen off. The letters icon translates the chapter.
-Settings → Novel reader has fonts, paper and word swaps. The magnifier searches the book.
+Settings → Novel reader has fonts, paper and word swaps. The magnifier searches the book,
+the bookmark keeps your place, and the hand scrolls by itself.
 
 **Get free books.** Browse → Book catalogues opens OPDS servers. Project Gutenberg is there already; add your own
 Calibre, Kavita or Komga with its address.
@@ -38,6 +47,9 @@ progress, shelves and trackers along.
 **Track.** You → Trackers signs you in. AniList, MyAnimeList, Shikimori and MangaBaka need a client ID that you create on
 their website; the page explains where. Bangumi needs an access token from its website. Kitsu and MangaUpdates only need your account.
 
+**Show it on Discord.** Install the Discord app and sign in there. Then turn on *Show what I read on Discord* in Settings → Tracking.
+The setting only appears when the Discord app is installed.
+
 **Back up and sync.** Settings → Backup and sync writes one file, and reads Komanoki, Kotatsu, Mihon and Tachiyomi
 backups. It can also make one by itself every so often, in a folder or through a Telegram bot of yours. To keep two devices together, choose the same folder on both, in an app that syncs folders.
 Downloaded chapters and tracker sign-ins are not in backups.
@@ -47,6 +59,7 @@ Downloaded chapters and tracker sign-ins are not in backups.
 - **A source is not answering.** Open the title in the browser from its page. If the site fails there too, or shows a
   block, the app cannot reach it either. Try another source.
 - **A source moved.** Browse → the source → its settings: choose another address, or let it look for a working one.
+- **New chapters come late.** Settings → Library and chapters → *What the checks did* lists what happened, and *Battery limits in Android* lets Komanoki run freely.
 - **An extension fails.** See whether it has an update. Extensions are made by others, and some need functions Komanoki does not have.
 - **No chapters.** Some sources list titles whose chapters were removed or are licensed. Move the title elsewhere.
 - **Downloads do not start.** Check *Download on Wi-Fi only*, and that battery saver allows background work.

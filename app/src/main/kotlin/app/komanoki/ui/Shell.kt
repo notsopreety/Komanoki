@@ -310,7 +310,7 @@ fun Shell(link: MutableStateFlow<Link?>) {
 
     // One layout for every size: if the pages sat in two branches, unfolding a phone would build them twice at once.
     var scrolledAway by remember(tab) { mutableStateOf(false) }
-    val watch = remember { object : NestedScrollConnection {
+    val watch = remember(tab) { object : NestedScrollConnection {
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
             if (available.y < -6f) scrolledAway = true else if (available.y > 6f) scrolledAway = false
             return Offset.Zero

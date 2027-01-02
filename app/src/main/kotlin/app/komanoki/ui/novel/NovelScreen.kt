@@ -242,6 +242,12 @@ class NovelViewModel(private val c: Container, private val saved: SavedStateHand
         return NovelPart(chapter, blocks, next, c.library.previous(chapter))
     }
 
+    /** The end of the last loaded chapter is on screen, which a short one reaches without any scrolling. */
+    fun atEnd() {
+        val part = ui.value.parts.lastOrNull() ?: return
+        if (part.next == null) store(part, part.blocks.lastIndex, true) else if (ui.value.nextError == null) attachNext()
+    }
+
     fun attachNext() {
         val now = ui.value
         val next = now.parts.lastOrNull()?.next ?: return
@@ -405,6 +411,9 @@ fun NovelScreen(chapterId: Long, seed: Int?, back: () -> Unit, block: Int = -1) 
                         val list = rememberLazyListState(remember { val h = vm.here; rows.indexOfFirst { it.part.chapter.id == h?.first && it.index == h.second }.coerceAtLeast(0).let { if (h?.second == 0) 0 else it } })
                         LaunchedEffect(list) {
                             snapshotFlow { latest.getOrNull(list.firstVisibleItemIndex + list.layoutInfo.visibleItemsInfo.size / 3) }.distinctUntilChanged().collect { r -> r?.let { vm.at(it.part.chapter.id, it.index.coerceIn(0, it.part.blocks.lastIndex)) } }
+                        }
+                        LaunchedEffect(list) {
+                            snapshotFlow { latest.size to (list.layoutInfo.totalItemsCount == latest.size && list.layoutInfo.visibleItemsInfo.lastOrNull()?.index == latest.lastIndex) }.distinctUntilChanged().collect { if (it.second) vm.atEnd() }
                         }
                         // Follow the voice, unless the finger is on the page.
                         LaunchedEffect(voice.at, voice.chapterId) {

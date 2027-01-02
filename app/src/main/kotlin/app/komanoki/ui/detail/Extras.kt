@@ -1,6 +1,5 @@
 package app.komanoki.ui.detail
 
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.clickable
@@ -133,7 +132,7 @@ fun LazyListScope.chapterGrid(chapters: List<Chapter>, perRow: Int, selected: Se
 private fun Modifier.combined(click: () -> Unit, long: () -> Unit) = combinedClickable(onClick = click, onLongClick = long, onLongClickLabel = "Select")
 
 /** Bookmarked pages, then the chapter the user is in at a glance. */
-fun LazyListScope.pages(picked: Set<Int>, pick: (Int) -> Unit, savePicked: () -> Unit, marks: List<MarkItem>, pages: List<PageImage>?, chapter: Chapter?, error: String?, seed: Int?, perRow: Int, go: Go, unmark: (MarkItem) -> Unit, retry: () -> Unit) {
+fun LazyListScope.pages(picked: Set<Int>, pick: (Int) -> Unit, marks: List<MarkItem>, pages: List<PageImage>?, chapter: Chapter?, error: String?, seed: Int?, perRow: Int, go: Go, unmark: (MarkItem) -> Unit, retry: () -> Unit) {
     if (marks.isNotEmpty()) {
         item(key = "marks-title") { SectionTitle("Bookmarks") }
         val rows = marks.chunked(perRow)
@@ -148,12 +147,7 @@ fun LazyListScope.pages(picked: Set<Int>, pick: (Int) -> Unit, savePicked: () ->
         if (marks.isEmpty()) item(key = "pages-none") { Message(R.drawable.ic_image, "No pages yet", "Once this title has chapters, the pages of the one you are in show up here.") }
         return
     }
-    item(key = "pages-title") {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            SectionTitle(chapter.name, Modifier.weight(1f))
-            if (picked.isNotEmpty()) FilledTonalButton(savePicked, shapes = ButtonDefaults.shapes()) { Text(if (picked.size == 1) "Save 1 page" else "Save ${picked.size} pages") }
-        }
-    }
+    item(key = "pages-title") { SectionTitle(chapter.name) }
     when {
         error != null -> item(key = "pages-error") { Message(R.drawable.ic_cloud_off, "Could not load the pages", error, action = "Try again", onAction = retry) }
         pages == null -> item(key = "pages-loading") { Box(Modifier.fillMaxWidth().height(160.dp), Alignment.Center) { LoadingIndicator() } }

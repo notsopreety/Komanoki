@@ -35,6 +35,7 @@ Material 3 Expressive.
 - Long strip, left to right or right to left. Auto picks from the genre.
 - Two-page spreads on wide windows, self-scrolling, dimming, and warm, grey or inverted pages.
 - Your place survives rotation, folding and the app being closed.
+- Each title in a window of its own, if you like, and zoom buttons for one hand.
 - Your own 3 × 3 tap grid, page overview, page bookmarks, hidden credit pages and help for e-ink screens.
 
 **Copes with slow internet**
@@ -47,8 +48,8 @@ Material 3 Expressive.
 **Reads novels too**
 - Fonts, sizes, paper colours, and your own word swaps for names that change with every translator.
 - Narration with the current sentence highlighted, and translation in place.
-- Opens EPUB and plain text files, and makes EPUBs from saved chapters.
-- Search inside a book, and keep quotes.
+- Opens EPUB and plain text files, and makes EPUBs or text files from saved chapters.
+- Self-scrolling, bookmarks, quotes, and search inside a book.
 - Browse and download from OPDS catalogues: Calibre, Kavita, Komga or Project Gutenberg.
 
 **Takes extensions**
@@ -82,7 +83,8 @@ Material 3 Expressive.
   Hardcover and ComicK. Bring a list in, or put your library on one.
 - Backups on a schedule, sync through your own folder or a Kotatsu sync server, and import from Mihon,
   Tachiyomi and Kotatsu backups.
-- App lock, incognito, secure DNS, proxy, and updates from inside the app.
+- Shows what you read on Discord, through the Discord app on your device.
+- App lock, incognito for everything or one title, screenshot rules, secure DNS, proxy, and updates from inside the app.
 
 ## Install
 
@@ -116,6 +118,8 @@ No account, no ads, no analytics. The app talks to:
 | A translation service | Only when you translate a chapter | The text of that chapter |
 | News sites | Opening News, or Home with news on it | That someone asked, and the articles you see |
 | wsrv.nl, or the image service you choose | Only with smaller images (off by default) | The image addresses |
+| Discord | Only if you turn it on and have its app installed | What you read, unless you leave out the title. Never adult or incognito titles |
+| Your voice input app | Only when you search by voice | What you say |
 | Book catalogues | Only when you open one | What you browse and download |
 | Telegram | Only if you set up backups through your own bot | The backup file |
 | A Kotatsu sync server | Only if you sign in to one | Your library and history |

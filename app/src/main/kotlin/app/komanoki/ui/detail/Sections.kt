@@ -175,7 +175,7 @@ private fun LazyListScope.shelf(title: String, list: List<Suggestion>, onClick: 
 fun Number(value: String, label: String, modifier: Modifier = Modifier) {
     Surface(modifier, shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.secondaryContainer) {
         Column(Modifier.padding(16.dp, 14.dp)) {
-            Text(value, style = MaterialTheme.typography.headlineSmallEmphasized, maxLines = 1)
+            FitLabel(value, style = MaterialTheme.typography.headlineSmallEmphasized)
             FitLabel(label, style = MaterialTheme.typography.labelMedium)
         }
     }

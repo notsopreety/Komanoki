@@ -1,5 +1,28 @@
 # Changes
 
+## 0.5.0
+
+**New**
+- Discord: shows what you read, through the Discord app on your device. Off until you turn it on in Settings, Tracking
+- Reader: a window of its own for each title, zoom buttons, a choice of how many pages load ahead, a mode that needs less memory, the name of a new chapter for a moment, full screen on or off
+- Rub a finger over a picture in a long strip to hide it, and bring hidden pages back from the reader's options
+- Novels: self-scrolling, bookmarks, saving as plain text
+- Title pages: how long you read a title, read it incognito, remove it from history, put it on your home screen, select and save several pages, adjust the backdrop, choose the tab it opens on
+- The next chapter can load as soon as you open a title, so it starts at once
+- Library: pin titles to the top, share several at once
+- Search: by voice, in your top five sources, and sources by name. Choose what is suggested while you type
+- Sources: tiles instead of a list, a home screen icon for each, turning many on or off at once, renaming saved searches
+- Moving titles: put the newest, the most chapters or the closest count first, and stay with the same language or kind
+- All tracked titles in one list, by service and status
+- Checks also cover titles you read but did not save, if you like, and keep a log of what they did
+- Screenshots can be blocked for adult titles or while incognito, and statistics can be switched off
+- Dock: without names, or hidden while you scroll
+- What changed in every version, and a link to the guide, in Settings
+
+**Fixed**
+- A novel chapter short enough to fit on the screen never loaded the next one
+- Long numbers on statistics cards were cut off
+
 ## 0.4.0
 
 **New**

@@ -503,9 +503,19 @@ fun DetailScreen(id: Long, sharedKey: String, go: Go) {
                 )
             },
             floating = {
+                val savePicked = {
+                    val list = pages?.second.orEmpty().filter { it.index in pickedPages }
+                    pickedPages = emptySet()
+                    c.scope.launch { savePictures(app, c, list) }
+                    Unit
+                }
+                if (pickedPages.isNotEmpty()) ExtendedFloatingActionButton(
+                    { Text(if (pickedPages.size == 1) "Save 1 page" else "Save ${pickedPages.size} pages") }, { Symbol(R.drawable.ic_save) }, savePicked,
+                    containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
+                )
                 val resume = state?.resume
                 // At the top the page has a bigger button of its own.
-                AnimatedVisibility(resume != null && s.continueButton && selected.isEmpty() && scrolled, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
+                AnimatedVisibility(resume != null && s.continueButton && selected.isEmpty() && pickedPages.isEmpty() && scrolled, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
                     if (resume == null) return@AnimatedVisibility
                     val started = state.chapters.any { it.lastReadAt > 0 }
                     FloatingActionButton({ go.read(resume, state.manga) }, containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary) {
@@ -556,11 +566,7 @@ fun DetailScreen(id: Long, sharedKey: String, go: Go) {
                     }
                     item(key = "sections", contentType = "sections") { Choice(Section.entries.filter { (it != Section.Pages || !state.novel && s.pagesTab) && (it != Section.Similar || s.similarTab) }, section, { section = it }, { it.label }, Modifier.padding(top = 20.dp, bottom = 4.dp)) }
                     if (section == Section.Pages && !state.novel) {
-                        pages(pickedPages, { pickedPages = if (it in pickedPages) pickedPages - it else pickedPages + it }, {
-                            val list = pages?.second.orEmpty().filter { it.index in pickedPages }
-                            pickedPages = emptySet()
-                            c.scope.launch { savePictures(app, c, list) }
-                        }, marks, pages?.takeIf { it.first == state.resume?.id }?.second, state.resume, pagesError, state.manga.seed, if (wide) 6 else 3, go, { vm.unmark(it) }) { state.resume?.let(vm::loadPages) }
+                        pages(pickedPages, { pickedPages = if (it in pickedPages) pickedPages - it else pickedPages + it }, marks, pages?.takeIf { it.first == state.resume?.id }?.second, state.resume, pagesError, state.manga.seed, if (wide) 6 else 3, go, { vm.unmark(it) }) { state.resume?.let(vm::loadPages) }
                         return@LazyColumn
                     }
                     if (section == Section.Details) {
